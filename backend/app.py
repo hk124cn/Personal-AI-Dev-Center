@@ -107,6 +107,9 @@ class ProjectModel(BaseModel):
     local_path: str = ""
     localPath: str = ""
     url: str = ""
+    # ⚠️ 本地项目（server 为空）专用：本机启动方式。服务器项目不使用这些字段。
+    launch_exe: str = ""   # 本地启动 EXE 路径（如 D:\app\xxx\app.exe）
+    launch_bat: str = ""   # 本地启动 BAT/脚本路径（如 D:\app\xxx\start.bat）
 
 
 class AgentModel(BaseModel):
@@ -1701,6 +1704,7 @@ def get_full_config():
             "agent": p.get("agent", "-"), "remote_path": p.get("remote_path", ""),
             "localPath": p.get("local_path", ""),
             "url": p.get("url", ""),
+            "launch_exe": p.get("launch_exe", ""), "launch_bat": p.get("launch_bat", ""),
         })
     result = {"servers": servers, "projects": projects,
               "agents": config.get("agents", [])}
@@ -1776,6 +1780,7 @@ def add_project(project: ProjectModel):
         #    那会造出一个根本不存在的远端目录，后面同步/上传会对着它报错。
         "remote_path": project.remote_path or ("" if not project.server else project.id),
         "local_path": project.local_path or project.localPath, "url": project.url,
+        "launch_exe": project.launch_exe, "launch_bat": project.launch_bat,
     }
     config["projects"].append(new_p)
     save_config(config)
@@ -1804,6 +1809,9 @@ def update_project(project_id: str, project: ProjectModel):
                 "remote_path": project.remote_path or ("" if not project.server else existing.get("remote_path", project.id)),
                 "local_path": new_local,
                 "url": project.url or existing.get("url", ""),
+                # 前端（saveEdit）总是全量传这两个字段：本地项目传 DOM 值（可为空=清空），
+                # 服务器项目传 existing 旧值（保留）。这里直接信任前端传值。
+                "launch_exe": project.launch_exe, "launch_bat": project.launch_bat,
             }
             save_config(config)
             return {"success": True}
@@ -1818,6 +1826,42 @@ def delete_project(project_id: str):
     config["projects"] = [p for p in config["projects"] if p["id"] != project_id]
     save_config(config)
     return {"success": True}
+
+
+class LaunchRequest(BaseModel):
+    kind: str = "exe"  # exe | bat
+
+
+# 本地项目的「启动」入口：按配置的 EXE/BAT 路径在本机拉起。
+# ⚠️ 只允许显式配置过的项目 + 白名单扩展名，路径来自用户自己的 config.json（本机数据，不出网）。
+@app.post("/api/projects/{project_id}/launch")
+def launch_project(project_id: str, req: LaunchRequest):
+    config = load_json(CONFIG_PATH) or {"projects": []}
+    proj = next((p for p in config.get("projects", []) if p["id"] == project_id), None)
+    if not proj:
+        raise HTTPException(404, "Project not found")
+    if req.kind not in ("exe", "bat"):
+        raise HTTPException(400, "kind must be 'exe' or 'bat'")
+    key = "launch_exe" if req.kind == "exe" else "launch_bat"
+    path = (proj.get(key) or "").strip().strip('"')
+    if not path:
+        raise HTTPException(400, "该项目未配置" + (" EXE" if req.kind == "exe" else " BAT") + " 启动路径")
+    if not os.path.isabs(path):
+        raise HTTPException(400, "启动路径必须是绝对路径: " + path)
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in (".exe", ".bat", ".cmd", ".lnk"):
+        raise HTTPException(400, "不支持的启动文件类型: " + ext + "（仅 .exe/.bat/.cmd/.lnk）")
+    if not os.path.exists(path):
+        raise HTTPException(404, "启动文件不存在: " + path)
+    try:
+        if sys.platform == "win32":
+            # os.startfile 走 shell 关联：.exe 直接运行，.bat/.cmd 弹新窗口跑，.lnk 按快捷方式打开
+            os.startfile(path)  # type: ignore[attr-defined]
+        else:
+            subprocess.Popen(["xdg-open", path])
+        return {"success": True, "path": path}
+    except Exception as e:
+        raise HTTPException(500, "启动失败: " + str(e))
 
 
 # ==================== Agents CRUD ====================

@@ -21,6 +21,7 @@
   14. 下载统计渲染  tools/test_sync_stats.py（浮窗统计不出现裸 key，含总数）
   15. LLM 降级     tools/test_llm_fallback.py（LLM 失败不丢数据 + 超时退避重试）
   16. 跑分趋势图   tools/test_bench_trend.py（首页徽章 / 趋势图 / 超售波动判定）
+  17. 本地项目+UI状态 tools/test_local_project.py（表单字段二选一 / 启动入口 / 界面状态持久化）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -217,6 +218,9 @@ def main():
         # 需要 Chrome 无头；没有 Chrome 就跳过而不是判失败
         run_script('test_asset_modal', [PY, os.path.join(TOOLS, 'test_asset_modal.py')],
                    'tools/test_asset_modal.py (弹窗草稿不回丢)')
+        run_script('test_local_project',
+                   [PY, os.path.join(TOOLS, 'test_local_project.py')],
+                   'tools/test_local_project.py (本地项目字段二选一 / 启动入口 / UI 状态持久化)')
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)

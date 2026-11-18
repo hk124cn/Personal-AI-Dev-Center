@@ -870,7 +870,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.28';
+const APP_VERSION = '1.4.29';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -1202,6 +1202,16 @@ const I18N = {
   group_local:{zh:'本地项目',en:'Local projects'},
   proj_local_badge:{zh:'本地',en:'local'},
   group_local_hint:{zh:'这里放「只在本机、没部署到任何服务器」的项目。点「新增项目」时把「服务器」选成「本地（仅本机，未部署）」即可。',en:'Projects that live only on this machine. When adding a project, pick "Local only (not deployed)" in the server field.'},
+  form_local_dir:{zh:'本地文件夹',en:'Local folder'},
+  form_launch_exe:{zh:'启动 EXE 路径',en:'Launch EXE path'},
+  form_launch_bat:{zh:'启动 BAT 路径',en:'Launch BAT path'},
+  form_local_hint:{zh:'本地项目不上服务器：远程路径与网页链接不适用（有网页/远端即视为已部署，请改选服务器）。',en:'Local projects are not deployed to any server: remote path and web URL do not apply (if it has a web page or a remote copy, assign it to a server instead).'},
+  pd_launch:{zh:'本地启动',en:'Local launch'},
+  launch_exe_btn:{zh:'启动 EXE',en:'Launch EXE'},
+  launch_bat_btn:{zh:'启动 BAT',en:'Launch BAT'},
+  launch_failed:{zh:'启动失败',en:'Launch failed'},
+  launch_success:{zh:'已启动',en:'Launched'},
+  pd_local_dir_title:{zh:'本地目录',en:'Local directory'},
   bench_badge_none:{zh:'还没跑过分',en:'not benchmarked yet'},
   bench_badge_title:{zh:'最近一次跑分：',en:'Latest benchmark: '},
   bench_trend_max:{zh:'最高',en:'max'},
@@ -1625,12 +1635,43 @@ function progressBadgesHTML(p){
 const STATS_KEY='dev-center-stats';
 function getStatsHistory(){try{return JSON.parse(localStorage.getItem(STATS_KEY)||'{}')}catch{return{}}}
 function saveStatsSnapshot(stats){const h=getStatsHistory(),today=new Date().toISOString().slice(0,10);if(!h[today]){h[today]=stats;const dates=Object.keys(h).sort();if(dates.length>30)dates.slice(0,dates.length-30).forEach(d=>delete h[d]);localStorage.setItem(STATS_KEY,JSON.stringify(h))}}
+
+// ==================== UI 状态持久化（localStorage） ====================
+// 关闭 app 时的界面形态 —— 停在哪个页面、哪些分组收起了、用什么视图模式 ——
+// 下次打开原样恢复（2026-11-18 千问老大需求）。语言/主题早已有各自的 key。
+const UI_STATE_KEY='dc-ui-state';
+const UI_VIEWS=['dashboard','servers','projects','domains','assets','agents','knowledge','schedules','bench'];
+function saveUIState(){
+  try{
+    localStorage.setItem(UI_STATE_KEY,JSON.stringify({
+      view:state.view,
+      projectViewMode:state.projectViewMode,
+      collapsedGroups:state.collapsedGroups,
+      alertsCollapsed:state.alertsCollapsed,
+      dashMonMode:state.dashMonMode
+    }));
+  }catch(e){}
+}
+function loadUIState(){
+  try{
+    const s=JSON.parse(localStorage.getItem(UI_STATE_KEY)||'null');
+    if(!s||typeof s!=='object')return;
+    if(UI_VIEWS.indexOf(s.view)>=0)state.view=s.view;
+    if(s.projectViewMode==='grouped'||s.projectViewMode==='card')state.projectViewMode=s.projectViewMode;
+    if(s.collapsedGroups&&typeof s.collapsedGroups==='object'){
+      const g={};Object.keys(s.collapsedGroups).forEach(k=>{if(s.collapsedGroups[k])g[k]=true;});
+      state.collapsedGroups=g;
+    }
+    if(typeof s.alertsCollapsed==='boolean')state.alertsCollapsed=s.alertsCollapsed;
+    if(s.dashMonMode==='ring'||s.dashMonMode==='bar')state.dashMonMode=s.dashMonMode;
+  }catch(e){}
+}
 function getTrend(current,key){const h=getStatsHistory(),dates=Object.keys(h).sort();if(dates.length<1)return null;const prev=h[dates[dates.length-1]][key];if(prev===undefined||prev===null||prev===0)return null;const diff=current-prev;if(diff===0)return{dir:'flat',pct:0,diff:0};return{dir:diff>0?'up':'down',pct:Math.abs(Math.round(diff/prev*100)),diff}}
 function trendHTML(tr){if(!tr)return'';const arrow=tr.dir==='up'?'arrow-up':tr.dir==='down'?'arrow-down':'minus';const sign=tr.dir==='up'?'+':tr.dir==='down'?'-':'';const text=tr.dir==='flat'?t('trend_no_change'):`${sign}${tr.pct}% ${t('trend_vs_yesterday')}`;return`<div class="stat-trend ${tr.dir}">${icon(arrow)} ${text}</div>`}
 
 // ==================== ALERTS ====================
 function computeAlerts(){const a=[];state.servers.filter(s=>s.id!=='future'&&s.status!=='planned').forEach(s=>{const d=daysUntil(s.expiry);if(d!==null&&d>0&&d<=30)a.push({level:d<=7?'high':'medium',icon:'clock',name:s.name,sub:`${d} ${t('alert_days_expire_tpl')}`,action:`openServerDetail('${s.id}')`})});state.projects.filter(p=>p.status==='active'||p.status==='dev').forEach(p=>{const dy=Math.floor((Date.now()-new Date(p.lastUpdate).getTime())/864e5);if(dy>=7)a.push({level:dy>=30?'high':'medium',icon:'alert-triangle',name:p.name,sub:`内容 ${dy} ${t('alert_days_no_update_tpl')}`,action:`openProjectDetail('${p.id}')`})});return a}
-function toggleAlerts(){state.alertsCollapsed=!state.alertsCollapsed;render()}
+function toggleAlerts(){state.alertsCollapsed=!state.alertsCollapsed;saveUIState();render()}
 function alertsHTML(){const a=computeAlerts();if(!a.length)return'';const c=state.alertsCollapsed,hasHigh=a.some(x=>x.level==='high');return`<div class="sidebar-alerts"><div class="sidebar-alerts-head" onclick="toggleAlerts()"><div class="sidebar-alerts-chevron">${icon(c?'chevron-right':'chevron-down')}</div><span class="sidebar-alerts-title">${t('alert_title')}</span><span class="sidebar-alerts-count ${hasHigh?'high':''}">${a.length}</span></div>${c?'':`<div class="sidebar-alerts-items">${a.map(x=>`<div class="sidebar-alert-item ${x.level}" onclick="${x.action}"><div class="sidebar-alert-icon">${icon(x.icon)}</div><div class="sidebar-alert-text"><div class="sidebar-alert-name">${x.name}</div><div class="sidebar-alert-sub">${x.sub}</div></div></div>`).join('')}</div>`}</div>`}
 function dotClass(s){return{active:'dot-green dot-pulse',dev:'dot-amber',planned:'dot-blue',paused:'dot-gray',online:'dot-green dot-pulse',offline:'dot-gray'}[s]||'dot-gray'}
 function priorityTag(p){const m={high:['tag-red',t('pri_high')],medium:['tag-amber',t('pri_medium')],low:['tag-blue',t('pri_low')]};const[c,l]=m[p]||['tag-neutral',''];return`<span class="tag ${c}">${l}</span>`}
@@ -1810,6 +1851,7 @@ function renderDashMonBarList(){
 function setDashMonMode(mode){
   // 只重渲染监控面板本体，不整页 render：切换瞬间直接复用 state._mon 缓存，零联网、无闪烁
   state.dashMonMode=mode;
+  saveUIState();
   const body=document.getElementById('dash-mon-panel-body');
   if(body) body.innerHTML = state.dashMonMode==='ring'?renderDashMonRingGrid():renderDashMonBarList();
   document.querySelectorAll('.dash-mon-toggle .tbtn').forEach(b=>{
@@ -1904,7 +1946,8 @@ function viewServers(){
 // ==================== PROJECTS ====================
 function viewProjects(){
   const g=state.projectViewMode==='grouped';
-  return`<div class="sec-head"><h3>${icon('folder-kanban')} ${t('all_projects')}</h3><div class="view-toggle"><div class="btn-icon ${g?'active':''}" title="${t('view_grouped')}" onclick="state.projectViewMode='grouped';render()">${icon('layers')}</div><div class="btn-icon ${!g?'active':''}" title="${t('view_cards')}" onclick="state.projectViewMode='card';render()">${icon('layout-grid')}</div></div><button class="btn btn-sm btn-primary" onclick="addProject()">${t('add_project')}</button></div>${g?renderGrouped():renderCards()}`}
+  return`<div class="sec-head"><h3>${icon('folder-kanban')} ${t('all_projects')}</h3><div class="view-toggle"><div class="btn-icon ${g?'active':''}" title="${t('view_grouped')}" onclick="setProjectViewMode('grouped')">${icon('layers')}</div><div class="btn-icon ${!g?'active':''}" title="${t('view_cards')}" onclick="setProjectViewMode('card')">${icon('layout-grid')}</div></div><button class="btn btn-sm btn-primary" onclick="addProject()">${t('add_project')}</button></div>${g?renderGrouped():renderCards()}`}
+function setProjectViewMode(m){state.projectViewMode=m;saveUIState();render()}
 
 function renderCards(){return`<div class="project-grid">${state.projects.map(p=>projectCardHTML(p)).join('')}</div>`}
 
@@ -1942,7 +1985,7 @@ function projectCardHTML(p,inG){
   const doneF=features.filter(f=>f.done).length;
   return`<div class="project-card" onclick="openProjectDetail('${p.id}')"><div class="card-top"><div><h4>${escapeHtml(p.name)}</h4><div style="margin-top:5px;display:flex;gap:5px;flex-wrap:wrap">${priorityTag(p.priority)}<span class="tag ${p.status==='active'?'tag-green':p.status==='dev'?'tag-amber':'tag-blue'}">${statusText(p.status)}</span>${p._syncedAt?`<span class="tag tag-accent">${t('synced')}</span>`:''}</div></div><div style="display:flex;gap:4px">${p.localPath?((p.server?`<button class="btn btn-sm" onclick="event.stopPropagation();syncDownload('${p.id}')" title="${t('download_sync')}">${icon('download')}</button><button class="btn btn-sm" onclick="event.stopPropagation();openUploadModal('${p.id}')" title="${t('upload_sync')}">${icon('upload')}</button>`:'')+`<button class="btn btn-sm" onclick="event.stopPropagation();analyzeLocal('${p.id}')" title="${t('analyze_only')}">${icon('sparkles')}</button>`):''}</div></div><div class="desc">${escapeHtml(p.desc)}</div><div class="progress"><div class="bar" style="width:${p.progress}%"></div></div><div class="progress-info"><span>${t('progress_label')} ${p.progress}%</span><span>${t('features_label')} ${doneF}/${features.length}</span></div>${syncResultHTML(p)}<div class="card-actions">${srv&&srv.sshUser?`<button class="btn btn-sm" onclick="event.stopPropagation();sshLogin('${srv.ip}',${srv.sshPort},'${srv.sshUser}','${srv.sshKey}')">${icon('terminal')} SSH</button>`:''}${p.url?`<button class="btn btn-sm" onclick="event.stopPropagation();window.open('${p.url}','_blank')">${icon('globe')} ${t('visit_web')}</button>`:''}</div><div class="card-foot"><div class="server-info">${icon('server')} ${srv?escapeHtml(srv.name):`<span class="tag tag-blue">${escapeHtml(t('proj_local_badge'))}</span>`}</div><div style="display:flex;align-items:center;gap:6px">${progressBadgesHTML(p)}${p.localPath?`<span style="font-size:11px;color:var(--text-tertiary)">${escapeHtml(p.localPath)}</span>`:`<span class="time">${p._syncedAt?('同步 '+relativeTime(p._syncedAt)+' · '):''}${contentUpdateHTML(p)}</span>`}</div></div></div>`}
 
-function toggleGroup(id){state.collapsedGroups[id]=!state.collapsedGroups[id];render()}
+function toggleGroup(id){state.collapsedGroups[id]=!state.collapsedGroups[id];saveUIState();render()}
 
 // ==================== DOMAINS ====================
 function viewDomains(){
@@ -2791,14 +2834,14 @@ function openProjectDetail(id){
   const issues=Array.isArray(p._issues)?p._issues:[];
 
   state.modal={title:p.name,body:`
-    <div class="modal-actions">${srv&&srv.sshUser?`<button class="btn btn-sm" onclick="sshLogin('${srv.ip}',${srv.sshPort},'${srv.sshUser}','${srv.sshKey}')">${icon('terminal')} ${t('pd_ssh_login')}</button>`:''}<button class="btn btn-sm" onclick="openAgentFromProject('${p.id}')">${icon('bot')} ${t('pd_agent_task')}</button>${p.url?`<button class="btn btn-sm" onclick="window.open('${p.url}','_blank')">${icon('globe')} ${t('visit_web')}</button>`:''}</div>
+    <div class="modal-actions">${srv&&srv.sshUser?`<button class="btn btn-sm" onclick="sshLogin('${srv.ip}',${srv.sshPort},'${srv.sshUser}','${srv.sshKey}')">${icon('terminal')} ${t('pd_ssh_login')}</button>`:''}${!srv&&p.launch_exe?`<button class="btn btn-sm btn-primary" onclick="launchLocal('${p.id}','exe')">${icon('play')} ${t('launch_exe_btn')}</button>`:''}${!srv&&p.launch_bat?`<button class="btn btn-sm btn-primary" onclick="launchLocal('${p.id}','bat')">${icon('play')} ${t('launch_bat_btn')}</button>`:''}<button class="btn btn-sm" onclick="openAgentFromProject('${p.id}')">${icon('bot')} ${t('pd_agent_task')}</button>${p.url?`<button class="btn btn-sm" onclick="window.open('${p.url}','_blank')">${icon('globe')} ${t('visit_web')}</button>`:''}</div>
 
     ${syncResultHTML(p)}
 
     <div class="info-row">
       <div class="info-item"><div class="dot ${dotClass(p.status)}"></div><strong>${statusText(p.status)}</strong></div>
       <div class="info-divider"></div>
-      <div class="info-item">${icon('server')} <strong>${srv?escapeHtml(srv.name):'-'}</strong></div>
+      <div class="info-item">${icon('server')} ${srv?`<strong>${escapeHtml(srv.name)}</strong>`:`<span class="tag tag-blue">${escapeHtml(t('proj_local_badge'))}</span>`}</div>
       <div class="info-divider"></div>
       <div class="info-item">${icon('bot')} <strong>${escapeHtml(p.agent)}</strong>${agentModelBadge(p.agent)}</div>
       <div class="info-divider"></div>
@@ -2863,18 +2906,26 @@ function openProjectDetail(id){
     </div>
 
     <div class="detail-section">
-      <h4>${icon('folder-down')} ${t('pd_local_sync')}</h4>
+      <h4>${icon('folder-down')} ${srv?t('pd_local_sync'):t('pd_local_dir_title')}</h4>
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
         <input class="form-input" type="text" id="local-path-input" placeholder="${t('pd_local_path_placeholder')}" value="${escapeHtml(p.localPath || '')}" style="flex:1;font-size:12px" onchange="saveLocalPath('${p.id}')">
         <button class="btn btn-sm" onclick="pickDirectory('${p.id}')" title="${t('pd_pick_dir')}">${icon('folder-open')}</button>
       </div>
       <div style="display:flex;gap:8px">
-        <button class="btn btn-sm" onclick="syncDownload('${p.id}')" ${!p.localPath?'disabled':''}>${icon('download')} ${t('download_sync')}</button>
-        <button class="btn btn-sm" onclick="openUploadModal('${p.id}')" ${!p.localPath?'disabled':''}>${icon('upload')} ${t('upload_sync')}</button>
+        ${srv?`<button class="btn btn-sm" onclick="syncDownload('${p.id}')" ${!p.localPath?'disabled':''}>${icon('download')} ${t('download_sync')}</button>
+        <button class="btn btn-sm" onclick="openUploadModal('${p.id}')" ${!p.localPath?'disabled':''}>${icon('upload')} ${t('upload_sync')}</button>`:''}
         <button class="btn btn-sm" onclick="analyzeLocal('${p.id}')" ${!p.localPath?'disabled':''}>${icon('sparkles')} ${t('analyze_only')}</button>
       </div>
       ${p.localPath?`<p style="font-size:11px;color:var(--text-tertiary);margin-top:6px">${escapeHtml(p.localPath)}</p>`:''}
     </div>
+
+    ${!srv&&(p.launch_exe||p.launch_bat)?`<div class="detail-section">
+      <h4>${icon('play')} ${t('pd_launch')}</h4>
+      <div style="display:flex;flex-direction:column;gap:8px;font-size:12px;color:var(--text-secondary)">
+        ${p.launch_exe?`<div style="display:flex;align-items:center;gap:8px"><span class="tag tag-accent" style="flex-shrink:0">EXE</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(p.launch_exe)}">${escapeHtml(p.launch_exe)}</span><button class="btn btn-sm btn-primary" onclick="launchLocal('${p.id}','exe')">${icon('play')} ${t('launch_exe_btn')}</button></div>`:''}
+        ${p.launch_bat?`<div style="display:flex;align-items:center;gap:8px"><span class="tag tag-accent" style="flex-shrink:0">BAT</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(p.launch_bat)}">${escapeHtml(p.launch_bat)}</span><button class="btn btn-sm btn-primary" onclick="launchLocal('${p.id}','bat')">${icon('play')} ${t('launch_bat_btn')}</button></div>`:''}
+      </div>
+    </div>`:''}
 
     <div class="detail-section">
       <h4>${icon('file-text')} ${t('pd_description')}</h4>
@@ -4406,16 +4457,28 @@ function renderEditModal() {
     //    而且分组视图的 `if(groups[p.server])` 会把它们**静默丢弃**（列表里看不到）。
     //    现在显式支持 server 为空 —— 同步/监控/跑分都是**按服务器遍历**的，
     //    会自动跳过它们（sync_all 里已有 `if server_id not in servers: continue`）。
+    //    2026-11-18：字段按「本地 / 服务器」二选一 ——
+    //    本地项目只填 本机属性（本地文件夹 / EXE / BAT 启动路径），
+    //    远程路径与网页链接只在选了服务器时才有意义（上了服务器才归服务器管）。
     var serverOpts = [{value: '', label: t('form_server_local')}]
       .concat(state.servers.map(function(s) { return {value: s.id, label: s.name + ' (' + (s.ip || s.host || '-') + ')'}; }));
+    var isLocal = !d.server;
+    var serverSelect = '<div class="form-group"><label class="form-label">' + t('form_server') + '</label>' +
+      '<select class="form-input" name="server" onchange="onProjectFormServerChange(this.value)">' +
+      serverOpts.map(function(o) { return '<option value="' + o.value + '"' + (o.value === String(d.server || '') ? ' selected' : '') + '>' + o.label + '</option>'; }).join('') +
+      '</select></div>';
     formHTML =
       renderFormField(t('form_name'), 'name', d.name, 'text') +
       renderFormField(t('pd_description'), 'desc', d.desc, 'textarea') +
-      '<div class="form-row">' + renderFormField(t('form_server'), 'server', d.server, 'select', serverOpts) + renderFormField(t('form_status'), 'status', d.status, 'select', [{value:'active',label:t('st_active')},{value:'dev',label:t('st_dev')},{value:'planned',label:t('st_planned')},{value:'paused',label:t('st_paused')}]) + '</div>' +
+      '<div class="form-row">' + serverSelect + renderFormField(t('form_status'), 'status', d.status, 'select', [{value:'active',label:t('st_active')},{value:'dev',label:t('st_dev')},{value:'planned',label:t('st_planned')},{value:'paused',label:t('st_paused')}]) + '</div>' +
       '<div class="form-row">' + renderFormField(t('form_priority'), 'priority', d.priority, 'select', [{value:'high',label:t('pri_high')},{value:'medium',label:t('pri_medium')},{value:'low',label:t('pri_low')}]) + renderFormField(t('form_progress'), 'progress', d.progress, 'number') + '</div>' +
       renderFormField(t('form_tech_stack'), 'techStack', Array.isArray(d.techStack) ? d.techStack.join(', ') : (d.techStack || ''), 'text') +
-      '<div class="form-row">' + renderFormField('Agent', 'agent', d.agent || '', 'text') + renderFormField(t('form_remote_path'), 'remote_path', d.remote_path || '', 'text') + '</div>' +
-      renderFormField(t('form_url'), 'url', d.url || '', 'text');
+      (isLocal
+        ? '<div class="form-row">' + renderFormField(t('form_local_dir'), 'localPath', d.localPath || '', 'text') + renderFormField(t('form_launch_exe'), 'launch_exe', d.launch_exe || '', 'text') + '</div>' +
+          '<div class="form-row">' + renderFormField(t('form_launch_bat'), 'launch_bat', d.launch_bat || '', 'text') + renderFormField('Agent', 'agent', d.agent || '', 'text') + '</div>' +
+          '<p style="font-size:11px;color:var(--text-tertiary);line-height:1.6">' + t('form_local_hint') + '</p>'
+        : '<div class="form-row">' + renderFormField('Agent', 'agent', d.agent || '', 'text') + renderFormField(t('form_remote_path'), 'remote_path', d.remote_path || '', 'text') + '</div>' +
+          renderFormField(t('form_url'), 'url', d.url || '', 'text'));
   }
 
   var modalBody = document.querySelector('.modal-body');
@@ -4427,6 +4490,16 @@ function renderEditModal() {
   if (modalTitle) modalTitle.textContent = title;
   if (window.lucide) lucide.createIcons();
   restoreFormDraft();
+}
+
+// 「新增/编辑项目」表单里切换服务器 → 本地（或反向）时重绘表单：
+// 本地项目只显示 本机属性（本地文件夹 / EXE / BAT），服务器项目只显示 远程路径 / 网页链接。
+// 草稿机制（_formDraft + restoreFormDraft）会把已输入的值带过去 —— 切回来不丢。
+function onProjectFormServerChange(v) {
+  if (!editMode || editMode.type !== 'project') return;
+  if (editMode.data.server === v) return;
+  editMode.data.server = v;
+  renderEditModal();
 }
 
 async function saveEdit() {
@@ -4459,11 +4532,20 @@ async function saveEdit() {
     };
   } else {
     var existingProject = editMode.id ? state.projects.find(function(p){return p.id===editMode.id}) : null;
+    // 表单是「本地 / 服务器」二选一字段集：没渲染的字段读不到 DOM，
+    // 用 formVal(name, fallback) 兜底（fallback 来自 existing，避免把不在表单里的值清掉）。
+    var formVal = function(name, fallback) {
+      var el = document.querySelector('[name="' + name + '"]');
+      return el ? el.value : (fallback === undefined ? '' : fallback);
+    };
+    var savedServer = document.querySelector('[name="server"]').value;
+    var isLocal = savedServer === '';
+    var exP = existingProject || {};
     data = {
       id: editMode.id || ('proj-' + Date.now()),
       name: document.querySelector('[name="name"]').value,
       desc: document.querySelector('[name="desc"]').value,
-      server: document.querySelector('[name="server"]').value,
+      server: savedServer,
       status: document.querySelector('[name="status"]').value,
       priority: document.querySelector('[name="priority"]').value,
       progress: parseInt(document.querySelector('[name="progress"]').value) || 0,
@@ -4471,10 +4553,14 @@ async function saveEdit() {
       features: sanitizeFeatures(existingProject && existingProject.features),
       todos: existingProject ? existingProject.todos || [] : [],
       lastUpdate: new Date().toISOString(),
-      agent: document.querySelector('[name="agent"]').value,
-      remote_path: document.querySelector('[name="remote_path"]').value,
-      localPath: existingProject ? existingProject.localPath || '' : '',
-      url: document.querySelector('[name="url"]').value
+      agent: formVal('agent', exP.agent || '-'),
+      // 本地项目：远程路径 / 网页链接不适用 → 显式清空（上了服务器才归服务器管）
+      remote_path: isLocal ? '' : formVal('remote_path'),
+      localPath: isLocal ? formVal('localPath') : (exP.localPath || ''),
+      // 本地项目：EXE/BAT 从表单读；服务器项目不在表单里 → 保留旧值
+      launch_exe: isLocal ? formVal('launch_exe') : (exP.launch_exe || ''),
+      launch_bat: isLocal ? formVal('launch_bat') : (exP.launch_bat || ''),
+      url: isLocal ? '' : formVal('url')
     };
   }
 
@@ -4601,7 +4687,7 @@ function addProject() {
   editMode = { type: 'project', id: null, data: {
     name: '', desc: '', server: state.servers[0] ? state.servers[0].id : '',
     status: 'dev', priority: 'medium', progress: 0, techStack: [],
-    agent: '', remote_path: ''
+    agent: '', remote_path: '', localPath: '', launch_exe: '', launch_bat: '', url: ''
   }};
   state.modal = { title: t('crud_new_project'), body: '<div style="color:var(--text-tertiary);font-size:13px">' + t('loading') + '</div>' };
   render();
@@ -4627,6 +4713,9 @@ function cloneProject(id) {
   clone.name = p.name + t('clone_suffix');
   clone.id = '';
   clone.remote_path = '';
+  clone.localPath = '';
+  clone.launch_exe = '';
+  clone.launch_bat = '';
   clone.progress = 0;
   clone.status = 'dev';
   editMode = { type: 'project', id: null, data: clone };
@@ -5110,7 +5199,7 @@ document.addEventListener('click',function(e){
 });
 
 // ==================== NAVIGATION ====================
-function navigate(v){if(_monTimer){clearInterval(_monTimer);_monTimer=null;}if(_dashMonTimer){clearInterval(_dashMonTimer);_dashMonTimer=null;}_monLive=false;state.view=v;state.modal=null;render();if(v==='dashboard'&&state.dashMonLive){initDashboardMonitor();}if(v==='schedules'){refreshSchedules();}if(v==='bench'){setTimeout(loadBenchCompare,60);}}
+function navigate(v){if(_monTimer){clearInterval(_monTimer);_monTimer=null;}if(_dashMonTimer){clearInterval(_dashMonTimer);_dashMonTimer=null;}_monLive=false;state.view=v;state.modal=null;saveUIState();render();if(v==='dashboard'&&state.dashMonLive){initDashboardMonitor();}if(v==='schedules'){refreshSchedules();}if(v==='bench'){setTimeout(loadBenchCompare,60);}}
 
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape')closeModal();
@@ -5347,6 +5436,22 @@ async function saveLocalPath(projectId, pathOverride) {
   }
   render();
   if (state.modal) openProjectDetail(projectId);
+}
+
+// 本地项目启动：调后端按配置的 EXE/BAT 路径在本机拉起（POST /api/projects/{id}/launch）
+async function launchLocal(projectId, kind) {
+  try {
+    const res = await fetch(`${API_BASE}/api/projects/${projectId}/launch`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ kind: kind })
+    });
+    const r = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(r.detail || ('HTTP ' + res.status));
+    showToast('✓ ' + t('launch_success'), 'rocket');
+  } catch(e) {
+    showToast('❌ ' + t('launch_failed') + ': ' + e.message, 'alert-circle');
+  }
 }
 
 async function syncDownload(projectId) {
@@ -6028,7 +6133,10 @@ function appendLogLine(line) {
 }
 
 // ==================== INIT ====================
-render();
+// 先恢复上次的界面形态（停在哪页、哪些分组收起等），再走 navigate：
+// navigate 内部自带 render + 各页初始化（schedules/bench/首页监控），复用最稳。
+loadUIState();
+navigate(state.view);
 // 启动时优先从 API 加载用户编辑过的配置
 fetchConfig().then(() => fetchAPIData());
 // 加载域名和资产数据
