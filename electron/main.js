@@ -313,13 +313,23 @@ ipcMain.handle('get-logs', () => logBuffer);
 ipcMain.handle('clear-logs', () => { logBuffer.length = 0; return true; });
 
 // 原生目录选择对话框（替代后端 tkinter，打包后更可靠、不依赖 Python GUI 库）
-ipcMain.handle('dialog:pickDirectory', async () => {
+// initialDir：项目已有的本地路径 → 对话框直接打开在那儿，而不是默认位置（2026-11-24 千问老大需求）
+ipcMain.handle('dialog:pickDirectory', async (event, initialDir) => {
   if (!mainWindow) return '';
   try {
-    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    const opts = {
       title: '选择项目本地目录',
       properties: ['openDirectory', 'createDirectory'],
-    });
+    };
+    if (typeof initialDir === 'string' && initialDir.trim()) {
+      const fs = require('fs');
+      try {
+        if (fs.existsSync(initialDir) && fs.statSync(initialDir).isDirectory()) {
+          opts.defaultPath = initialDir;
+        }
+      } catch (_) { /* 路径无效就用默认位置，不阻塞选择 */ }
+    }
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, opts);
     if (canceled || !filePaths || filePaths.length === 0) return '';
     return filePaths[0];
   } catch (e) {

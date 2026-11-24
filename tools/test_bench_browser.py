@@ -156,8 +156,10 @@ def _run_once():
 
     src = io.open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
     v = src.replace("</head>", INJECT + "</head>")
-    v = v.replace("const API_BASE = 'http://localhost:8765';",
-                  "const API_BASE = '%s';" % base)
+    # API_BASE 声明从「单行字符串」改成了「按 location.protocol 三元」——
+    # 用正则吃到第一个分号，兼容两种形态，把页面指到本测试自起的后端。
+    v = re.sub(r"const API_BASE = [^;]+;",
+               "const API_BASE = '%s';" % base, v, count=1)
     vpath = os.path.join(OUT, "variant_real.html")
     io.open(vpath, "w", encoding="utf-8").write(v)
 

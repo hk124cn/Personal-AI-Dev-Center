@@ -332,6 +332,95 @@ def save_config(config):
         atomic_write_json(CONFIG_PATH, config)
 
 
+# ==================== Remote Access（手机访问安全层，2026-11-24） ====================
+# 目标：手机通过 Tailscale/局域网访问后端时，既绑得上、又不裸奔。
+# 规则（安全优先）：
+#   1. 默认（remote_access 未启用）→ 只绑 127.0.0.1，不校验令牌，行为与旧版完全一致；
+#   2. enabled + token 非空 → 绑 0.0.0.0（含 Tailscale 网卡），所有 /api/* 必须带令牌
+#      （header `X-DevCenter-Token` 或 query `?token=`，后者供 EventSource SSE 用）；
+#   3. enabled 但 token 为空 → 视为配置错误，拒绝对外绑定（仍只听回环）并打印警告；
+#   4. `/`（前端外壳）与 `/manifest.webmanifest`（PWA 元数据）不校验令牌 —— 页面壳本身无数据，
+#      所有敏感数据都从 /api/* 走，壳加载后由前端检测 401 弹令牌输入。
+#   5. 环境变量 DEV_CENTER_BIND / DEV_CENTER_TOKEN 优先于 config.json（power 用法）。
+#   ⚠️ 永远不要在启用 remote_access 时把 8765 直接端口转发/暴露到公网 —— 令牌挡不住暴力枚举之外的一切。
+
+_REMOTE_STATE = {"mtime": None, "host": "127.0.0.1", "token": "", "checked": False}
+# 进程启动时是否已对外绑定（重启前 socket 关不掉，见 _compute_remote_state 的兜底）
+_STARTUP_EXTERNAL = False
+
+
+def _compute_remote_state():
+    config = load_json(CONFIG_PATH) or {}
+    ra = config.get("remote_access") or {}
+    enabled = bool(ra.get("enabled"))
+    token = str(ra.get("token") or "").strip()
+    # 环境变量覆盖
+    env_bind = os.environ.get("DEV_CENTER_BIND", "").strip()
+    env_token = os.environ.get("DEV_CENTER_TOKEN", "").strip()
+    if env_token:
+        token = env_token
+    want_external = bool(enabled or env_bind)
+    if want_external and not token:
+        print("[remote-access] ⚠️ 已启用远程访问但未设置令牌 —— 拒绝对外绑定，仍只监听 127.0.0.1"
+              "（请在 app 设置里配置访问令牌，或设 DEV_CENTER_TOKEN）")
+        want_external = False
+    host = "0.0.0.0" if want_external else "127.0.0.1"
+    # 兜底：进程启动时已对外绑定（_STARTUP_EXTERNAL）后，即使运行中把 enabled 关掉/清了令牌，
+    # 端口在重启前依然开着 —— 这段时间沿用**旧令牌**继续把门，绝不能裸奔。
+    if _STARTUP_EXTERNAL and not token and _REMOTE_STATE.get("token"):
+        token = _REMOTE_STATE["token"]
+    _REMOTE_STATE["host"] = host
+    _REMOTE_STATE["token"] = token if (want_external or _STARTUP_EXTERNAL) else ""
+    _REMOTE_STATE["checked"] = True
+
+
+def _refresh_remote_state(force=False):
+    """config.json 变了才重算（mtime 缓存），中间件每请求调用，开销可忽略。"""
+    try:
+        m = os.path.getmtime(CONFIG_PATH)
+    except OSError:
+        m = None
+    if force or m != _REMOTE_STATE["mtime"] or not _REMOTE_STATE.get("checked"):
+        _REMOTE_STATE["mtime"] = m
+        _compute_remote_state()
+    return _REMOTE_STATE
+
+
+_refresh_remote_state()
+
+
+@app.middleware("http")
+async def _remote_access_guard(request, call_next):
+    st = _refresh_remote_state()
+    if st["token"]:
+        path = request.url.path
+        if path.startswith("/api/"):
+            supplied = request.headers.get("x-devcenter-token") or (request.query_params.get("token") or "")
+            if supplied != st["token"]:
+                from fastapi.responses import JSONResponse
+                return JSONResponse({"detail": "需要访问令牌"}, status_code=401)
+    return await call_next(request)
+
+
+class RemoteAccessModel(BaseModel):
+    enabled: bool = False
+    token: str = ""
+
+
+@app.put("/api/remote-access")
+def update_remote_access(ra: RemoteAccessModel):
+    token = ra.token.strip()
+    if ra.enabled and not token:
+        raise HTTPException(400, "启用远程访问必须先设置访问令牌")
+    config = load_json(CONFIG_PATH) or {"servers": [], "projects": []}
+    config["remote_access"] = {"enabled": bool(ra.enabled), "token": token}
+    save_config(config)
+    _refresh_remote_state(force=True)
+    # 绑定地址是启动时定的，改完要重启才对外生效（令牌校验是即时的）
+    return {"success": True, "restart_required": True,
+            "host": _REMOTE_STATE["host"]}
+
+
 def sync_active_llm_config(config: dict) -> None:
     llm_configs = config.get("llm_configs")
     active_id = config.get("llm_active_id")
@@ -1131,16 +1220,31 @@ def analyze_local_project(project_id: str):
     return StreamingResponse(run(), media_type="text/event-stream")
 
 
+class PickDirRequest(BaseModel):
+    initial_dir: str = ""
+
+
 @app.post("/api/pick-directory")
-def pick_directory():
-    """打开系统原生目录选择对话框（打包后由 Electron 原生对话框接管，见 electron/main.js + preload.js）"""
+def pick_directory(req: PickDirRequest = None):
+    """打开系统原生目录选择对话框（打包后由 Electron 原生对话框接管，见 electron/main.js + preload.js）。
+
+    initial_dir：项目当前本地路径 —— 存在且是目录时，对话框直接打开在那儿（2026-11-24 需求）。
+    """
+    initial = ""
+    if req and req.initial_dir:
+        cand = req.initial_dir.strip()
+        try:
+            if os.path.isabs(cand) and os.path.isdir(cand):
+                initial = cand
+        except Exception:
+            initial = ""
     try:
         import tkinter as tk
         from tkinter import filedialog
         root = tk.Tk()
         root.withdraw()
         root.attributes("-topmost", True)
-        path = filedialog.askdirectory(title="选择项目本地目录")
+        path = filedialog.askdirectory(title="选择项目本地目录", initialdir=initial or None)
         root.destroy()
         if path:
             return {"success": True, "path": path}
@@ -1708,6 +1812,10 @@ def get_full_config():
         })
     result = {"servers": servers, "projects": projects,
               "agents": config.get("agents", [])}
+    # 手机访问配置（设置页用；令牌是用户自己的，仅本地/Tailnet 内可见）
+    _ra = config.get("remote_access") or {}
+    result["remote_access"] = {"enabled": bool(_ra.get("enabled")),
+                               "token": str(_ra.get("token") or "")}
     if "llm" in config:
         result["llm"] = config["llm"]
     if "llm_configs" in config:
@@ -2349,6 +2457,29 @@ def serve_frontend():
     raise HTTPException(status_code=404, detail="Frontend not found")
 
 
+# PWA manifest：手机 Chrome「添加到主屏幕」后获得应用名/配色/图标
+# （图标用内联 SVG data URI，避免往包里塞 PNG 文件；Homescreen 快捷方式对图标格式宽容）
+@app.get("/manifest.webmanifest")
+def serve_manifest():
+    from fastapi.responses import JSONResponse
+    icon = ("data:image/svg+xml,"
+            "%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E"
+            "%3Crect width='100' height='100' rx='22' fill='%237c6cf0'/%3E"
+            "%3Ctext x='50' y='66' font-size='52' text-anchor='middle' fill='white' "
+            "font-family='monospace' font-weight='bold'%3ED%3C/text%3E%3C/svg%3E")
+    return JSONResponse({
+        "name": "Personal AI Dev Center",
+        "short_name": "DevCenter",
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#0f1117",
+        "theme_color": "#7c6cf0",
+        "icons": [
+            {"src": icon, "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+        ],
+    }, media_type="application/manifest+json")
+
+
 # ==================== Entry Point ====================
 
 # 启动定时同步调度线程（幂等，后台 daemon 线程，每 30s 扫描一次 config.json 的 schedules）
@@ -2362,9 +2493,15 @@ except Exception as _sched_err:  # noqa: BLE001
 if __name__ == "__main__":
     import uvicorn
 
+    _refresh_remote_state(force=True)
+    _STARTUP_EXTERNAL = _REMOTE_STATE["host"] != "127.0.0.1"
+    _refresh_remote_state(force=True)  # 带 _STARTUP_EXTERNAL 再算一次（触发旧令牌兜底语义）
     print("=" * 50)
     print("  Personal AI Dev Center API")
     print("  http://localhost:8765")
+    if _REMOTE_STATE["host"] != "127.0.0.1":
+        print(f"  [remote-access] 对外监听 {_REMOTE_STATE['host']}:8765（已启用令牌校验）")
+        print("  [remote-access] 手机经 Tailscale/局域网访问 http://<本机IP>:8765，首次输入访问令牌")
     print("=" * 50)
-    # 仅绑定本机回环地址，避免暴露到局域网/公网（同 WiFi 用户无法访问 8765）
-    uvicorn.run(app, host="127.0.0.1", port=8765)
+    # 默认仅绑回环（避免暴露局域网/公网）；remote_access 启用后才对外绑 0.0.0.0（带令牌校验）
+    uvicorn.run(app, host=_REMOTE_STATE["host"], port=8765)

@@ -2,7 +2,12 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#8b5cf6">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
 <title>Personal AI Dev Center</title>
 <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
 <style>
@@ -864,13 +869,47 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 .day-chip:hover{border-color:var(--border-hover,var(--border));color:var(--text,var(--text))}
 .day-chip.active{background:var(--accent-muted,var(--overlay));border-color:var(--accent-border,var(--accent,#6b8cff));color:var(--text,var(--text));font-weight:600}
 
+/* ==================== 移动端响应式（≤768px，2026-11-24 手机访问第一阶段） ====================
+   桌面形态不变；窄屏时：侧栏变抽屉（汉堡按钮唤出）、网格单列、弹窗满宽。 */
+/* 汉堡按钮：只在窄屏显示 */
+.mobile-nav-btn{display:none}
+@media (max-width: 768px) {
+  .app{position:relative}
+  .sidebar{position:fixed;left:0;top:0;bottom:0;z-index:220;transform:translateX(-102%);
+    transition:transform .22s ease;width:min(280px,82vw);box-shadow:var(--shadow-lg)}
+  body.nav-open .sidebar{transform:translateX(0)}
+  body.nav-open::before{content:'';position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:210}
+  .mobile-nav-btn{display:inline-flex;flex-shrink:0}
+  .topbar{padding:10px 12px;gap:8px;flex-wrap:wrap}
+  .topbar-left{gap:8px}
+  .topbar-sub{display:none}
+  .topbar-right{gap:8px;flex-wrap:wrap}
+  .theme-label{display:none}
+  .content{padding:14px 10px}
+  .stats-grid{grid-template-columns:repeat(2,1fr);gap:8px}
+  .server-grid{grid-template-columns:1fr}
+  .group-body{grid-template-columns:1fr}
+  .kb-edit-grid{grid-template-columns:1fr;height:auto}
+  .ad-grid{grid-template-columns:1fr}
+  .form-row{grid-template-columns:1fr}
+  .quick-actions{gap:6px}
+  .modal{width:96%;max-width:96%;max-height:92vh;border-radius:12px}
+  .modal-actions{flex-wrap:wrap;gap:6px}
+  .form-actions{flex-wrap:wrap;gap:6px}
+  .sync-float{width:calc(100vw - 16px)!important;right:8px!important;left:auto!important;top:auto!important;bottom:8px!important}
+  /* 触控目标加大 */
+  .btn-sm{min-height:32px}
+  .nav-item{padding:10px 12px;font-size:14px}
+  .group-header{padding:12px 10px}
+}
+
 </style>
 </head>
 <body>
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.29';
+const APP_VERSION = '1.4.30';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -1482,6 +1521,21 @@ const I18N = {
   sync_no_changes:{zh:'无变化',en:'No changes'},
   sync_files_unit:{zh:'个文件',en:'files'},
   sync_files_done:{zh:'已下载',en:'downloaded'},
+  sync_speed:{zh:'速度',en:'speed'},
+  sync_eta:{zh:'剩余',en:'ETA'},
+  sync_avg_speed:{zh:'平均速度',en:'avg speed'},
+  token_gate_title:{zh:'需要访问令牌',en:'Access token required'},
+  token_gate_hint:{zh:'这台 Dev Center 开启了远程访问保护。请输入主人设置的访问令牌（在 app「关于 → 手机访问」里查看/设置）。',en:'Remote access protection is on. Enter the access token set by the owner (see About → Mobile access in the app).'},
+  token_gate_placeholder:{zh:'访问令牌',en:'Access token'},
+  token_gate_save:{zh:'进入',en:'Continue'},
+  ra_title:{zh:'手机访问（Tailscale / 局域网）',en:'Mobile access (Tailscale / LAN)'},
+  ra_hint:{zh:'开启后后端改监听 0.0.0.0 并要求访问令牌：<b>重启应用生效</b>。手机与本机加入同一 Tailscale 网络后，用 Chrome 打开 <code>http://&lt;本机Tailscale IP&gt;:8765</code>，首次输入令牌，然后「添加到主屏幕」即可当 app 用。详见 docs/mobile-access.md。',en:'Enable to bind 0.0.0.0 with token auth: <b>restart required</b>. With phone and PC on the same Tailscale network, open <code>http://&lt;PC tailscale IP&gt;:8765</code> in Chrome, enter the token once, then "Add to Home screen". See docs/mobile-access.md.'},
+  ra_enable:{zh:'启用远程访问（重启后生效）',en:'Enable remote access (restart to take effect)'},
+  ra_token_placeholder:{zh:'访问令牌（建议点右侧随机生成）',en:'Access token (use the generator)'},
+  ra_gen:{zh:'随机生成令牌',en:'Generate token'},
+  ra_save:{zh:'保存手机访问配置',en:'Save mobile access config'},
+  ra_saved_restart:{zh:'已保存。对外监听需重启应用后生效。',en:'Saved. Restart the app to apply external binding.'},
+  ra_need_token:{zh:'启用远程访问必须先设置访问令牌',en:'Token is required to enable remote access'},
   sync_batches_unit:{zh:'批',en:'batches'},
   sync_batch_n:{zh:'第',en:'batch'},
   sync_batch_ok:{zh:'完成',en:'ok'},
@@ -1719,6 +1773,8 @@ function render(){
   document.getElementById('app').innerHTML=`${sidebarHTML()}<div class="main">${topbarHTML()}<div class="content fade-in">${renderView()}</div></div>${modalHTML()}`;
   applyTheme(currentTheme);
   if(window.lucide)lucide.createIcons();
+  // 通用草稿回填：任何弹窗里带 name 的输入，重绘后自动恢复（编辑弹窗自会再回填一次，幂等）
+  restoreFormDraft();
   // 按 editMode.type 分派：资产有独立渲染器，不能塞给 renderEditModal（它只认 server/project）
   if(editMode){ if(editMode.type==='asset') renderAssetEditModal(); else renderEditModal(); }
   if(state.view==='dashboard'){
@@ -1739,7 +1795,10 @@ function topbarHTML(){
   const connBadge = apiConnected
     ? `<span class="conn-badge conn-ok"><span class="dot dot-green dot-pulse" style="width:6px;height:6px"></span>${t('conn_ok')}</span>`
     : `<span class="conn-badge conn-demo"><span class="dot dot-amber" style="width:6px;height:6px"></span>${t('conn_demo')}</span>`;
-  return`<header class="topbar"><div class="topbar-left"><span class="topbar-title">${title}</span><span class="topbar-sub">${sub}</span></div><div class="topbar-right">${langToggleHTML()}${connBadge}<button class="btn-icon" onclick="openAboutModal()" title="${t('about_title')}">${icon('info')}</button><button class="btn-icon" onclick="openSettingsModal()" title="${t('llm_settings')}">${icon('settings')}</button><button class="btn-icon" onclick="openLogViewer()" title="${t('log_btn')}">${icon('terminal')}</button><span class="theme-label">${t('theme')}</span><div class="theme-dots">${Object.entries(themes).map(([k,v])=>`<div class="theme-dot ${currentTheme===k?'active':''}" data-theme="${k}" style="background:${v.dot}" title="${t('theme_'+k)}" onclick="applyTheme('${k}');render()"></div>`).join('')}</div></div></header>`}
+  return`<header class="topbar"><div class="topbar-left"><button class="btn-icon mobile-nav-btn" onclick="toggleMobileNav()" aria-label="menu" title="菜单">${icon('menu')}</button><span class="topbar-title">${title}</span><span class="topbar-sub">${sub}</span></div><div class="topbar-right">${langToggleHTML()}${connBadge}<button class="btn-icon" onclick="openAboutModal()" title="${t('about_title')}">${icon('info')}</button><button class="btn-icon" onclick="openSettingsModal()" title="${t('llm_settings')}">${icon('settings')}</button><button class="btn-icon" onclick="openLogViewer()" title="${t('log_btn')}">${icon('terminal')}</button><span class="theme-label">${t('theme')}</span><div class="theme-dots">${Object.entries(themes).map(([k,v])=>`<div class="theme-dot ${currentTheme===k?'active':''}" data-theme="${k}" style="background:${v.dot}" title="${t('theme_'+k)}" onclick="applyTheme('${k}');render()"></div>`).join('')}</div></div></header>`}
+
+// 移动端抽屉导航：汉堡按钮唤出侧栏，点遮罩/切换页面自动收起
+function toggleMobileNav(){ document.body.classList.toggle('nav-open'); }
 
 function renderView(){return({dashboard:viewDashboard,servers:viewServers,projects:viewProjects,domains:viewDomains,assets:viewAssets,agents:viewAgents,knowledge:viewKnowledge,schedules:viewSchedules,bench:viewBench})[state.view]()}
 
@@ -4368,6 +4427,7 @@ async function testCurrentLLMConfig() {
 }
 
 function openAboutModal() {
+  const ra = state.remoteAccess || { enabled: false, token: '' };
   state.modal = {
     title: icon('info') + ' ' + t('about_title'),
     body: `<div style="text-align:center;padding:24px">
@@ -4380,9 +4440,57 @@ function openAboutModal() {
         <span>·</span>
         <span>2026</span>
       </div>
+      <div style="text-align:left;border-top:1px solid var(--border);margin-top:20px;padding-top:16px">
+        <h4 style="font-size:13px;margin-bottom:10px">${icon('smartphone')} ${t('ra_title')}</h4>
+        <p style="font-size:12px;color:var(--text-tertiary);line-height:1.7;margin-bottom:12px">${t('ra_hint')}</p>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;margin-bottom:10px">
+          <input type="checkbox" name="ra_enabled" ${ra.enabled ? 'checked' : ''} style="accent-color:var(--accent)">
+          ${t('ra_enable')}
+        </label>
+        <div style="display:flex;gap:8px;margin-bottom:12px">
+          <input class="form-input" type="text" name="ra_token" value="${escapeHtml(ra.token)}" placeholder="${t('ra_token_placeholder')}" style="flex:1;font-size:12px" autocomplete="off">
+          <button class="btn btn-sm" onclick="genRemoteToken()" title="${t('ra_gen')}">${icon('wand-2')}</button>
+        </div>
+        <button class="btn btn-sm btn-primary" onclick="saveRemoteAccess()">${icon('save')} ${t('ra_save')}</button>
+        <p id="ra-saved-tip" style="font-size:12px;color:var(--green);margin-top:8px;display:none">${t('ra_saved_restart')}</p>
+      </div>
     </div>`
   };
   render();
+}
+
+function genRemoteToken() {
+  // 24 位随机 hex，够个人场景防瞎撞（配合 Tailnet 已是双重门槛）
+  var arr = new Uint8Array(12);
+  (window.crypto || {}).getRandomValues ? crypto.getRandomValues(arr) : arr.forEach(function (v, i) { arr[i] = Math.floor(Math.random() * 256); });
+  var tok = Array.prototype.map.call(arr, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  var input = document.querySelector('[name="ra_token"]');
+  if (input) { input.value = tok; input.dispatchEvent(new Event('input', { bubbles: true })); }
+}
+
+async function saveRemoteAccess() {
+  const enEl = document.querySelector('[name="ra_enabled"]');
+  const tokEl = document.querySelector('[name="ra_token"]');
+  const enabled = !!(enEl && enEl.checked);
+  const token = tokEl ? tokEl.value.trim() : '';
+  if (enabled && !token) { showToast('❌ ' + t('ra_need_token'), 'alert-circle'); return; }
+  try {
+    const res = await fetch(`${API_BASE}/api/remote-access`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled, token })
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      throw new Error(d.detail || ('HTTP ' + res.status));
+    }
+    state.remoteAccess = { enabled, token };
+    const tip = document.getElementById('ra-saved-tip');
+    if (tip) tip.style.display = '';
+    showToast('✓ ' + t('ra_saved_restart'), 'check-circle');
+  } catch (e) {
+    showToast('❌ ' + t('crud_save_fail') + ': ' + e.message, 'alert-circle');
+  }
 }
 
 function openSettingsModal() {
@@ -5199,7 +5307,7 @@ document.addEventListener('click',function(e){
 });
 
 // ==================== NAVIGATION ====================
-function navigate(v){if(_monTimer){clearInterval(_monTimer);_monTimer=null;}if(_dashMonTimer){clearInterval(_dashMonTimer);_dashMonTimer=null;}_monLive=false;state.view=v;state.modal=null;saveUIState();render();if(v==='dashboard'&&state.dashMonLive){initDashboardMonitor();}if(v==='schedules'){refreshSchedules();}if(v==='bench'){setTimeout(loadBenchCompare,60);}}
+function navigate(v){if(_monTimer){clearInterval(_monTimer);_monTimer=null;}if(_dashMonTimer){clearInterval(_dashMonTimer);_dashMonTimer=null;}_monLive=false;state.view=v;state.modal=null;document.body.classList.remove('nav-open');saveUIState();render();if(v==='dashboard'&&state.dashMonLive){initDashboardMonitor();}if(v==='schedules'){refreshSchedules();}if(v==='bench'){setTimeout(loadBenchCompare,60);}}
 
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape')closeModal();
@@ -5207,14 +5315,80 @@ document.addEventListener('keydown',e=>{
 });
 
 // ==================== API INTEGRATION ====================
-const API_BASE = 'http://localhost:8765';
+// 手机/浏览器直接访问后端时（Tailscale / 局域网），API 地址就是页面自己的 origin；
+// Electron / file:// 打开时回退到固定本机地址。
+const API_BASE = (location.protocol === 'http:' || location.protocol === 'https:')
+  ? location.origin
+  : 'http://127.0.0.1:8765';
 let apiConnected = false;
 let lastSyncTime = null;
+
+// ==================== 远程访问令牌（手机访问安全层，2026-11-24） ====================
+// 后端 remote_access 启用后，/api/* 全部要求 X-DevCenter-Token。
+// 统一在 window.fetch 上注入令牌头，免去逐个调用点改（所有请求 —— 含 SSE 流 —— 都走 fetch）。
+// 令牌存 localStorage：首次 401 时弹「访问令牌」输入浮层（见 showTokenGate）。
+const DC_TOKEN_KEY = 'dc-access-token';
+function dcToken() {
+  try { return localStorage.getItem(DC_TOKEN_KEY) || ''; } catch (e) { return ''; }
+}
+(function patchFetchForToken() {
+  if (window.__dcFetchPatched) return;
+  window.__dcFetchPatched = true;
+  const _fetch = window.fetch.bind(window);
+  window.fetch = function (url, opts) {
+    const tok = dcToken();
+    if (tok && typeof url === 'string' && url.indexOf(API_BASE) === 0) {
+      opts = Object.assign({}, opts || {});
+      opts.headers = Object.assign({}, opts.headers || {}, { 'X-DevCenter-Token': tok });
+      return _fetch(url, opts);
+    }
+    return _fetch(url, opts);
+  };
+})();
+// 令牌输入浮层：挂在 body 上（不进 #app，躲开整页重绘）
+function showTokenGate() {
+  if (document.getElementById('dc-token-gate')) return;
+  const el = document.createElement('div');
+  el.id = 'dc-token-gate';
+  el.innerHTML = `
+    <div class="token-gate-box">
+      <div class="token-gate-title">${t('token_gate_title')}</div>
+      <div class="token-gate-hint">${t('token_gate_hint')}</div>
+      <input type="password" id="dc-token-input" class="form-input" placeholder="${t('token_gate_placeholder')}"
+        style="width:100%;margin:12px 0" autocomplete="off">
+      <button class="btn btn-primary" style="width:100%" onclick="saveDcToken()">${t('token_gate_save')}</button>
+    </div>`;
+  el.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.62);display:flex;align-items:center;justify-content:center;';
+  const box = el.querySelector('.token-gate-box');
+  box.style.cssText = 'width:min(360px,88vw);background:var(--bg-card,#16181f);border:1px solid var(--border,#2a2d36);border-radius:14px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.45)';
+  const title = el.querySelector('.token-gate-title');
+  title.style.cssText = 'font-size:16px;font-weight:600;color:var(--text,#eee)';
+  const hint = el.querySelector('.token-gate-hint');
+  hint.style.cssText = 'font-size:12px;color:var(--text-secondary,#aaa);line-height:1.7';
+  document.body.appendChild(el);
+  const input = el.querySelector('#dc-token-input');
+  if (input) {
+    input.focus();
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') saveDcToken(); });
+  }
+}
+function saveDcToken() {
+  const input = document.getElementById('dc-token-input');
+  const v = input ? input.value.trim() : '';
+  if (!v) { if (input) input.focus(); return; }
+  try { localStorage.setItem(DC_TOKEN_KEY, v); } catch (e) {}
+  location.reload();
+}
+function clearDcToken() {
+  try { localStorage.removeItem(DC_TOKEN_KEY); } catch (e) {}
+  location.reload();
+}
 
 // 从后端加载用户编辑过的配置（启动时优先用 API 数据）
 async function fetchConfig() {
   try {
     const res = await fetch(`${API_BASE}/api/config/full`, { signal: AbortSignal.timeout(3000) });
+    if (res.status === 401) { showTokenGate(); return; }
     if (!res.ok) return;
     const config = await res.json();
     if (config.servers && config.servers.length > 0) {
@@ -5256,6 +5430,11 @@ async function fetchConfig() {
     if (config.agents && Array.isArray(config.agents)) {
       state.agents = config.agents.map(a => Object.assign({}, a));
     }
+    // 手机访问配置（关于弹窗的「手机访问」卡用）
+    if (config.remote_access) state.remoteAccess = {
+      enabled: !!config.remote_access.enabled,
+      token: config.remote_access.token || ''
+    };
     render();
   } catch(e) {
     // API 不可用，使用硬编码数据
@@ -5265,6 +5444,7 @@ async function fetchConfig() {
 async function fetchAPIData() {
   try {
     const res = await fetch(`${API_BASE}/api/data`, { signal: AbortSignal.timeout(3000) });
+    if (res.status === 401) { showTokenGate(); return; }
     if (!res.ok) return;
     const data = await res.json();
     if (data.last_sync) state.lastSync = data.last_sync;
@@ -5390,17 +5570,26 @@ async function syncProject(projectId) {
 }
 
 async function pickDirectory(projectId) {
+  // 对话框优先打开在项目当前路径（输入框里的值），而不是系统默认位置
+  const inputEl = document.getElementById('local-path-input');
+  const p = state.projects.find(x => x.id === projectId);
+  const initialDir = ((inputEl && inputEl.value) || (p && p.localPath) || '').trim();
   try {
     // 优先用 Electron 原生对话框（打包后不依赖 Python tkinter，更可靠）
     if (window.electronAPI && typeof window.electronAPI.pickDirectory === 'function') {
-      const path = await window.electronAPI.pickDirectory();
+      const path = await window.electronAPI.pickDirectory(initialDir);
       if (path) {
         applyPickedDir(projectId, path);
       }
       return;
     }
     // 回退：HTTP 端点（开发 / 网页模式）
-    const res = await fetch(`${API_BASE}/api/pick-directory`, { method: 'POST', signal: AbortSignal.timeout(60000) });
+    const res = await fetch(`${API_BASE}/api/pick-directory`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ initial_dir: initialDir }),
+      signal: AbortSignal.timeout(60000)
+    });
     const data = await res.json();
     if (data.success && data.path) {
       applyPickedDir(projectId, data.path);
@@ -5691,10 +5880,38 @@ function runSyncWithProgress(projectId, endpoint, type, name, force, selectedFil
     if (sec < 60) return sec + 's';
     return Math.floor(sec / 60) + 'm ' + (sec % 60) + 's';
   }
-  function speedStr(bytes) {
-    var sec = (Date.now() - startTime) / 1000;
+  // ==================== 传输速率（EMA 平滑） ====================
+  // 后端 batch / file 事件的 bytes 都是「累计已传字节」→ 逐次差分得瞬时速率，
+  // EMA(0.3) 平滑避免抖动；统计条常驻显示速率 + 按速率估算剩余时间。
+  var rateBytes = 0, rateTs = 0, emaRate = 0;   // B/s
+  var totalBytesAll = 0, curBytes = 0;          // 总量 / 当前累计
+  var baseStats = [];
+  function noteTransferBytes(n, total) {
+    if (total > 0) totalBytesAll = total;
+    if (!(n >= 0)) return;
+    curBytes = n;
+    var now = Date.now();
+    if (!rateTs) { rateTs = now; rateBytes = n; return; }
+    var dt = (now - rateTs) / 1000;
+    if (dt < 0.5) return;                       // 采样太密跳过
+    var inst = (n - rateBytes) / dt;
+    if (inst >= 0) emaRate = emaRate ? (emaRate * 0.7 + inst * 0.3) : inst;
+    rateTs = now; rateBytes = n;
+  }
+  function speedSuffix() {
+    if (!emaRate || emaRate < 1024) return '';
+    return ' · ' + formatBytes(Math.round(emaRate)) + '/s';
+  }
+  function etaStr() {
+    if (!emaRate || !totalBytesAll || curBytes >= totalBytesAll) return '';
+    var sec = Math.round((totalBytesAll - curBytes) / emaRate);
     if (sec < 1) return '';
-    return ' · ' + formatBytes(Math.round(bytes / sec)) + '/s';
+    return t('sync_eta') + ' ~' + (sec < 60 ? sec + 's' : Math.floor(sec / 60) + 'm ' + (sec % 60) + 's');
+  }
+  function speedStatPart() {
+    if (!emaRate || emaRate < 1024) return '';
+    return '<span class="dot" style="background:var(--green)"></span>'
+      + t('sync_speed') + ' ' + formatBytes(Math.round(emaRate)) + '/s' + (etaStr() ? ' · ' + etaStr() : '');
   }
   function setPhase(html, done) {
     if (!phaseEl) return;
@@ -5715,7 +5932,15 @@ function runSyncWithProgress(projectId, endpoint, type, name, force, selectedFil
     logEl.scrollTop = logEl.scrollHeight;
   }
   function setStats(parts) {
-    if (statsEl) statsEl.innerHTML = parts.map(function(s) {
+    baseStats = (parts || []).filter(Boolean);
+    renderStats();
+  }
+  function renderStats() {
+    if (!statsEl) return;
+    var parts = baseStats.slice();
+    var sp = speedStatPart();
+    if (sp) parts.push(sp);
+    statsEl.innerHTML = parts.map(function(s) {
       return '<div class="sync-stat">' + s + '</div>';
     }).join('');
   }
@@ -5775,6 +6000,7 @@ function runSyncWithProgress(projectId, endpoint, type, name, force, selectedFil
                 var toT = event.to_transfer || 0;
                 var sk = event.skipped || 0;
                 var bt = event.batches || 1;
+                noteTransferBytes(0, event.total_bytes);
                 setPhase(t('sync_phase_transferring') + ' (0 / ' + toT + ')'
                   + (bt > 1 ? ' · ' + bt + ' ' + t('sync_batches_unit') : ''));
                 setStats([
@@ -5788,8 +6014,10 @@ function runSyncWithProgress(projectId, endpoint, type, name, force, selectedFil
                 if (logEl) logEl.style.display = '';
                 var cur = event.current || 0;
                 var tot = event.to_transfer || 1;
-                setPhase(t('sync_phase_transferring') + ' (' + cur + ' / ' + tot + ') — ' + elapsedStr());
+                if (event.bytes) noteTransferBytes(event.bytes, event.total_bytes);
+                setPhase(t('sync_phase_transferring') + ' (' + cur + ' / ' + tot + ')' + speedSuffix() + ' — ' + elapsedStr());
                 setBar((cur / tot) * 100);
+                if (event.bytes) renderStats();
                 // 带 bytes 的事件由 batch 分支接管（会按批次汇总），别再逐文件刷屏
                 if (!event.bytes) addLog((isUpload ? '\u2191 ' : '\u2193 ') + event.file);
                 break;
@@ -5803,11 +6031,13 @@ function runSyncWithProgress(projectId, endpoint, type, name, force, selectedFil
                 var bCur = event.current || 0;
                 var bToT = event.to_transfer || 0;
                 var bAll = event.batches || 1;
+                noteTransferBytes(bBytes, bTotal);
                 setPhase(formatBytes(bBytes) + ' / ' + formatBytes(bTotal)
                   + (bAll > 1 ? ' · ' + t('sync_batch_n') + ' ' + (event.batch || 0) + '/' + bAll : '')
                   + ' · ' + bCur + '/' + bToT + ' ' + t('sync_files_unit')
-                  + speedStr(bBytes) + ' · ' + elapsedStr());
+                  + speedSuffix() + ' · ' + elapsedStr());
                 setBar(bPct);
+                renderStats();
                 break;
               case 'batch_done':
                 // 每批结束输出一次成功信息（用户明确要求「成功信息也要有输出」）
@@ -5818,8 +6048,9 @@ function runSyncWithProgress(projectId, endpoint, type, name, force, selectedFil
                   + ' \u00b7 ' + formatBytes(event.bytes || 0)
                   + (event.skipped ? ' \u00b7 ' + t('sync_files_skipped') + ' ' + event.skipped : '')
                   + (event.failed ? ' \u00b7 ' + t('ls_failed') + ' ' + event.failed : ''));
-                // 统计条：已下载（含总数） / 已跳过 / 失败
+                // 统计条：已下载（含总数） / 已跳过 / 失败（速率行由 renderStats 自动追加）
                 // ⚠️ 「已跳过」是**扫描时一次性算出的过滤总数**，全程不变 —— 不是 bug。
+                noteTransferBytes(event.bytes || 0, event.total_bytes);
                 setStats([
                   '<span class="dot" style="background:var(--accent)"></span>'
                     + t('sync_files_done') + ' ' + (event.downloaded || 0)
@@ -5861,6 +6092,10 @@ function runSyncWithProgress(projectId, endpoint, type, name, force, selectedFil
                   if (d.skipped) html += '<div class="sync-summary-row"><span>' + t('sync_result_skipped') + '</span><span>' + d.skipped + '</span></div>';
                   if (d.failed) html += '<div class="sync-summary-row error"><span>' + t('sync_result_failed') + '</span><span>' + d.failed + '</span></div>';
                   html += '<div class="sync-summary-row"><span>⏱ ' + t('sync_elapsed') + '</span><span>' + elapsed + '</span></div>';
+                  if (curBytes > 1048576) {
+                    var avgSec = Math.max((Date.now() - startTime) / 1000, 1);
+                    html += '<div class="sync-summary-row"><span>⚡ ' + t('sync_avg_speed') + '</span><span>' + formatBytes(Math.round(curBytes / avgSec)) + '/s</span></div>';
+                  }
                   html += '</div>';
                   if (d.errors && d.errors.length > 0) {
                     html += '<div style="margin-top:6px;font-size:11px;color:var(--red)">' + d.errors.slice(0, 5).map(escapeHtml).join('<br>') + '</div>';
@@ -6133,6 +6368,13 @@ function appendLogLine(line) {
 }
 
 // ==================== INIT ====================
+// 移动端：抽屉打开时点侧栏外的任意位置 → 收起（事件委托，一次性挂载）
+document.addEventListener('click', e => {
+  if (!document.body.classList.contains('nav-open')) return;
+  const inSidebar = e.target.closest && e.target.closest('.sidebar');
+  const isBtn = e.target.closest && e.target.closest('.mobile-nav-btn');
+  if (!inSidebar && !isBtn) document.body.classList.remove('nav-open');
+});
 // 先恢复上次的界面形态（停在哪页、哪些分组收起等），再走 navigate：
 // navigate 内部自带 render + 各页初始化（schedules/bench/首页监控），复用最稳。
 loadUIState();

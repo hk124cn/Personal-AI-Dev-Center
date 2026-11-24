@@ -235,7 +235,7 @@ def static_checks():
     chk('前端有 UI 状态持久化 saveUIState', 'function saveUIState' in idx)
     chk('前端有 UI 状态持久化 loadUIState', 'function loadUIState' in idx)
     chk('启动时 loadUIState + navigate 恢复', 'loadUIState();\nnavigate(state.view);' in idx)
-    chk('navigate 保存 UI 状态', 'state.modal=null;saveUIState();render();' in idx)
+    chk('navigate 保存 UI 状态', "document.body.classList.remove('nav-open');saveUIState();render();if(v===" in idx)
     chk('toggleGroup 保存 UI 状态', 'toggleGroup(id){state.collapsedGroups[id]=!state.collapsedGroups[id];saveUIState();render()}' in idx)
     chk('setProjectViewMode 存在并保存', 'function setProjectViewMode(m){state.projectViewMode=m;saveUIState();render()}' in idx)
     # i18n：新 key zh/en 必须齐（test_i18n_keys.py 也会查全量，这里抽查关键 key）

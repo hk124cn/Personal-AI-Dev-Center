@@ -12,5 +12,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Check if running in Electron
   isElectron: true,
   // Native directory picker (returns '' on cancel / unsupported)
-  pickDirectory: () => ipcRenderer.invoke('dialog:pickDirectory'),
+  // initialDir：项目当前本地路径，让对话框直接打开在那儿
+  pickDirectory: (initialDir) => ipcRenderer.invoke('dialog:pickDirectory', initialDir),
 });
