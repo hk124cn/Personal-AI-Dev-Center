@@ -1329,9 +1329,91 @@ def _connect_ssh_monitor(server: dict):
     return client
 
 
-def _ssh_run(client, cmd):
-    stdin, stdout, stderr = client.exec_command(cmd)
+def _ssh_run(client, cmd, timeout=None):
+    """执行远端命令；timeout 同时作用于 channel（防半开连接挂死读端）"""
+    stdin, stdout, stderr = client.exec_command(cmd, timeout=timeout)
+    if timeout:
+        stdout.channel.settimeout(timeout)
     return stdout.read().decode("utf-8", "replace").strip()
+
+
+# ---------- 监控 SSH 连接池（v1.4.31） ----------
+# 每次采样都重新握手（腾讯云 4-12s）是监控卡顿的根因；池化后握手成本只付一次。
+_MONITOR_POOL = {}  # server_id -> {"fp": str, "client": SSHClient}
+_MONITOR_POOL_LOCK = threading.Lock()
+
+
+def _monitor_fp(server: dict) -> str:
+    """连接指纹：host/port/user/key 变了就必须换连接"""
+    return "|".join([
+        str(server.get("host") or server.get("ip") or ""),
+        str(server.get("port") or server.get("sshPort") or 22),
+        str(server.get("user") or server.get("sshUser") or ""),
+        str(server.get("key_path") or server.get("sshKey") or ""),
+    ])
+
+
+def _pool_alive(entry) -> bool:
+    try:
+        t = entry["client"].get_transport()
+        return t is not None and t.is_active()
+    except Exception:
+        return False
+
+
+def _monitor_pool_drop(server_id: str, close: bool = True):
+    """把某台服务器的池连接移出（连接疑似失效 / 配置已删改时调用）"""
+    with _MONITOR_POOL_LOCK:
+        entry = _MONITOR_POOL.pop(server_id, None)
+    if entry and close:
+        try:
+            entry["client"].close()
+        except Exception:
+            pass
+
+
+def _monitor_pool_prune(servers: list):
+    """清掉已删除 / 配置变更 / 失效的池连接（便宜操作，每次 monitor-all 前跑一遍）"""
+    live = {s.get("id"): _monitor_fp(s) for s in servers}
+    stale = []
+    with _MONITOR_POOL_LOCK:
+        for sid, entry in list(_MONITOR_POOL.items()):
+            if sid not in live or entry["fp"] != live[sid] or not _pool_alive(entry):
+                stale.append(sid)
+                _MONITOR_POOL.pop(sid, None)
+    for sid in stale:
+        _monitor_pool_drop(sid)
+
+
+def _get_pooled_client(server: dict):
+    """取该服务器的长连接；失效则在锁外重建（握手可达 4-12s，不能阻塞其它服务器）"""
+    sid = server.get("id")
+    fp = _monitor_fp(server)
+    with _MONITOR_POOL_LOCK:
+        entry = _MONITOR_POOL.get(sid)
+        if entry is not None:
+            if entry["fp"] == fp and _pool_alive(entry):
+                return entry["client"]
+            # 失效 / 配置变更：移出，锁外重建
+            _MONITOR_POOL.pop(sid, None)
+    # ---- 锁外握手 ----
+    client = _connect_ssh_monitor(server)
+    try:
+        t = client.get_transport()
+        if t is not None:
+            t.set_keepalive(30)
+    except Exception:
+        pass
+    with _MONITOR_POOL_LOCK:
+        old = _MONITOR_POOL.get(sid)
+        _MONITOR_POOL[sid] = {"fp": fp, "client": client}
+    if old is not None:
+        # 并发竞态时后写者胜；被顶掉的连接直接关闭，避免泄漏
+        try:
+            old["client"].close()
+        except Exception:
+            pass
+    return client
 
 
 def _parse_stat_line(s):
@@ -1366,9 +1448,43 @@ def _grep_kv(text, key):
     return None
 
 
+# 单命令合并采集（v1.4.31）：10 次串行 exec → 1 次。
+# CPU 速率需要两个采样点，sleep 1 放在远端 shell 里跑，不占本机线程；
+# 各段用 =DC=XXX= marker 行分隔，本地再按 marker 切开解析。
+_MON_CMD = (
+    "echo =DC=NET1=; cat /proc/net/dev; "
+    "echo =DC=STAT1=; head -1 /proc/stat; "
+    "sleep 1; "
+    "echo =DC=STAT2=; head -1 /proc/stat; cat /proc/net/dev; "
+    "echo =DC=MEM=; cat /proc/meminfo; "
+    "echo =DC=DF=; df -Pk / | tail -1; "
+    "echo =DC=LOAD=; cat /proc/loadavg; "
+    "echo =DC=UNAME=; uname -a; "
+    "echo =DC=NPROC=; nproc; "
+    "echo =DC=UPTIME=; cat /proc/uptime; "
+    "echo =DC=END="
+)
+_MON_CMD_TIMEOUT = 25  # 含远端 sleep 1，留足余量
+
+
+def _split_markers(text: str) -> dict:
+    """按 =DC=XXX= 行把合并输出切成 {段名: 内容}"""
+    out, cur, buf = {}, None, []
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("=DC=") and s.endswith("=") and len(s) > 6:
+            if cur is not None:
+                out[cur] = "\n".join(buf)
+            cur, buf = s[4:-1], []
+        elif cur is not None:
+            buf.append(line)
+    if cur is not None:
+        out[cur] = "\n".join(buf)
+    return out
+
+
 def _collect_metrics(client):
-    """采集一次服务器资源指标，返回 (metrics, error)"""
-    import time as _t
+    """采集一次服务器资源指标（单次 exec），返回 (metrics, error)"""
     m = {
         "status": "ok", "hostname": None, "kernel": None, "cpu_cores": None,
         "cpu_percent": None, "mem_total_mb": None, "mem_used_mb": None, "mem_percent": None,
@@ -1377,18 +1493,21 @@ def _collect_metrics(client):
         "net_rx_kbps": None, "net_tx_kbps": None, "uptime_seconds": None,
     }
     try:
-        net1 = _parse_netdev(_ssh_run(client, "cat /proc/net/dev"))
-        cpu1 = _ssh_run(client, "head -1 /proc/stat")
-        _t.sleep(1)
-        cpu2 = _ssh_run(client, "head -1 /proc/stat")
-        net2 = _parse_netdev(_ssh_run(client, "cat /proc/net/dev"))
+        sec = _split_markers(_ssh_run(client, _MON_CMD, timeout=_MON_CMD_TIMEOUT))
+
+        net1 = _parse_netdev(sec.get("NET1", ""))
+        cpu1 = sec.get("STAT1", "")
+        # STAT2 段 = 第二个 /proc/stat 采样行 + 第二次 /proc/net/dev（同一秒窗口）
+        stat2_lines = sec.get("STAT2", "").splitlines()
+        cpu2 = stat2_lines[0] if stat2_lines else ""
+        net2 = _parse_netdev("\n".join(stat2_lines[1:]))
 
         a, b = _parse_stat_line(cpu1), _parse_stat_line(cpu2)
         if a and b and b["total"] > a["total"]:
             di = b["total"] - a["total"]
             m["cpu_percent"] = round(max(0.0, min(100.0, (di - (b["idle"] - a["idle"])) / di * 100)), 1)
 
-        mi = _ssh_run(client, "cat /proc/meminfo")
+        mi = sec.get("MEM", "")
         mt, ma = _grep_kv(mi, "MemTotal"), _grep_kv(mi, "MemAvailable")
         if mt:
             m["mem_total_mb"] = round(mt / 1024)
@@ -1397,14 +1516,14 @@ def _collect_metrics(client):
                 m["mem_used_mb"] = round(used / 1024)
                 m["mem_percent"] = round(used / mt * 100, 1)
 
-        df = _ssh_run(client, "df -Pk / | tail -1").split()
+        df = sec.get("DF", "").split()
         if len(df) >= 5:
             tk, uk = int(df[1]), int(df[2])
             m["disk_total_gb"] = round(tk / 1024 / 1024, 1)
             m["disk_used_gb"] = round(uk / 1024 / 1024, 1)
             m["disk_percent"] = int(df[4].rstrip("%"))
 
-        la = _ssh_run(client, "cat /proc/loadavg").split()
+        la = sec.get("LOAD", "").split()
         if len(la) >= 3:
             m["load1"], m["load5"], m["load15"] = float(la[0]), float(la[1]), float(la[2])
 
@@ -1412,15 +1531,15 @@ def _collect_metrics(client):
             m["net_rx_kbps"] = round((net2["rx"] - net1["rx"]) / 1024, 1)
             m["net_tx_kbps"] = round((net2["tx"] - net1["tx"]) / 1024, 1)
 
-        uname = _ssh_run(client, "uname -a").split()
+        uname = sec.get("UNAME", "").split()
         if uname:
             m["hostname"] = uname[1] if len(uname) > 1 else None
             m["kernel"] = uname[2] if len(uname) > 2 else None
         try:
-            m["cpu_cores"] = int(_ssh_run(client, "nproc"))
+            m["cpu_cores"] = int(sec.get("NPROC", "").strip())
         except Exception:
             pass
-        up = _ssh_run(client, "cat /proc/uptime").split()
+        up = sec.get("UPTIME", "").split()
         try:
             m["uptime_seconds"] = int(float(up[0]))
         except Exception:
@@ -1435,28 +1554,10 @@ _MONITOR_HISTORY = {}
 _MONITOR_HISTORY_MAX = 60
 
 
-@app.get("/api/monitor/{server_id}")
-def monitor_server(server_id: str):
-    """采集单台服务器的实时资源指标，并写入历史缓存"""
-    config = load_json(CONFIG_PATH) or {"servers": []}
-    server = next((s for s in config.get("servers", []) if s.get("id") == server_id), None)
-    if not server:
-        raise HTTPException(status_code=404, detail="服务器不存在")
-    try:
-        client = _connect_ssh_monitor(server)
-    except Exception as e:
-        return {"status": "error", "error": f"SSH 连接失败: {e}", "server_id": server_id}
-    try:
-        metrics, err = _collect_metrics(client)
-    finally:
-        try:
-            client.close()
-        except Exception:
-            pass
-    if err:
-        metrics["error"] = err
+def _record_monitor_history(server_id: str, metrics: dict):
+    """写入历史缓存并裁剪到上限（单台与批量接口共用）"""
     hist = _MONITOR_HISTORY.setdefault(server_id, [])
-    if metrics.get("cpu_percent") is not None and metrics["status"] == "ok":
+    if metrics.get("cpu_percent") is not None and metrics.get("status") == "ok":
         hist.append({
             "cpu_percent": metrics["cpu_percent"],
             "mem_percent": metrics.get("mem_percent"),
@@ -1466,8 +1567,62 @@ def monitor_server(server_id: str):
         })
         if len(hist) > _MONITOR_HISTORY_MAX:
             hist[:] = hist[-_MONITOR_HISTORY_MAX:]
-    metrics["history"] = hist
+
+
+def _monitor_one(server: dict) -> dict:
+    """采集单台（走连接池）。出错时把池连接丢掉，下次采样自动重建。"""
+    sid = server.get("id")
+    try:
+        client = _get_pooled_client(server)
+    except Exception as e:
+        return {"status": "error", "error": f"SSH 连接失败: {e}", "server_id": sid}
+    metrics, err = _collect_metrics(client)
+    if err:
+        metrics["error"] = err
+        # 命令失败大概率是连接半开失效：移出池，避免后续采样一直挂在死连接上
+        _monitor_pool_drop(sid)
     return metrics
+
+
+@app.get("/api/monitor/{server_id}")
+def monitor_server(server_id: str):
+    """采集单台服务器的实时资源指标（长连接复用），并写入历史缓存"""
+    config = load_json(CONFIG_PATH) or {"servers": []}
+    server = next((s for s in config.get("servers", []) if s.get("id") == server_id), None)
+    if not server:
+        raise HTTPException(status_code=404, detail="服务器不存在")
+    metrics = _monitor_one(server)
+    _record_monitor_history(server_id, metrics)
+    metrics["history"] = _MONITOR_HISTORY.get(server_id, [])
+    return metrics
+
+
+@app.get("/api/monitor-all")
+def monitor_all():
+    """并行采集全部服务器（仪表盘专用：一次请求替代前端逐台并发 fetch）"""
+    from concurrent.futures import ThreadPoolExecutor
+    config = load_json(CONFIG_PATH) or {"servers": []}
+    servers = [s for s in config.get("servers", []) if s.get("id")]
+    _monitor_pool_prune(servers)
+    results = {}
+    if not servers:
+        return {"servers": results}
+    with ThreadPoolExecutor(max_workers=min(8, len(servers))) as ex:
+        futures = [ex.submit(_monitor_one, s) for s in servers]
+        # 按配置顺序回填，保证前端渲染稳定
+        by_id = {}
+        for s, f in zip(servers, futures):
+            try:
+                by_id[s["id"]] = f.result()
+            except Exception:
+                continue
+    for s in servers:
+        sid = s["id"]
+        if sid in by_id:
+            m = by_id[sid]
+            _record_monitor_history(sid, m)
+            results[sid] = m
+    return {"servers": results}
 
 
 @app.get("/api/monitor/{server_id}/history")

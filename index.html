@@ -909,7 +909,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.30';
+const APP_VERSION = '1.4.31';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -1957,21 +1957,29 @@ function benchScoreBadge(sid){
   return `<span class="bench-score-badge" data-bench-badge="${escapeHtml(sid)}" style="${benchTagColor(b.score)}" title="${escapeHtml(t('bench_badge_title')+b.score+' · '+b.grade+(when?' · '+when:''))}">${icon('gauge')} ${b.score}</span>`;
 }
 function stopDashboardMonitor(){if(_dashMonTimer){clearInterval(_dashMonTimer);_dashMonTimer=null;}}
+let _dashMonBusy=false;  // in-flight 保护：首轮握手慢时 10s 间隔会叠请求
 async function dashboardMonTick(){
-  if(!state.dashMonLive) return;
+  if(!state.dashMonLive||_dashMonBusy) return;
   const ids=state.servers.filter(s=>s.id!=='future').map(s=>s.id);
   if(!ids.length) return;
-  await Promise.all(ids.map(async id=>{
-    try{
-      const res=await fetch(API_BASE+'/api/monitor/'+encodeURIComponent(id),{signal:AbortSignal.timeout(12000)});
-      const d=await res.json();
-      if(d.status==='error'||d.error){state._mon[id]={_error:d.error};return;}
-      state._mon[id]=d;
-      updateDashMonDOM(id,d);
-    }catch(e){state._mon[id]={_error:e.message};}
-  }));
-  const rf=document.getElementById('dash-mon-refresh');
-  if(rf){rf.innerHTML=icon('check-circle')+' 更新于 '+new Date().toLocaleTimeString();}
+  _dashMonBusy=true;
+  try{
+    // v1.4.31：一次请求拉全部（后端并行采集 + SSH 长连接复用），替代前端逐台并发 fetch
+    const res=await fetch(API_BASE+'/api/monitor-all',{signal:AbortSignal.timeout(35000)});
+    const d=await res.json();
+    const all=(d&&d.servers)||{};
+    ids.forEach(id=>{
+      const m=all[id];
+      if(!m) return;
+      if(m.status==='error'||m.error){state._mon[id]={_error:m.error||'采集失败'};return;}
+      state._mon[id]=m;
+      updateDashMonDOM(id,m);
+    });
+    const rf=document.getElementById('dash-mon-refresh');
+    if(rf){rf.innerHTML=icon('check-circle')+' 更新于 '+new Date().toLocaleTimeString();}
+  }catch(e){
+    ids.forEach(id=>{state._mon[id]={_error:e.message};});
+  }finally{_dashMonBusy=false;}
 }
 function updateDashMonDOM(id,d){
   const cpu=d.cpu_percent??null, mem=d.mem_percent??null, disk=d.disk_percent??null;
@@ -3931,7 +3939,8 @@ function setMonError(msg){
 function initMonitor(id){
   if(_monTimer) clearInterval(_monTimer);
   pollMonitor(id);
-  _monTimer=setInterval(()=>pollMonitor(id), 60000);
+  // v1.4.31：后端 SSH 长连接复用后单次采集 ~1.5s，60s 一轮太钝，提到 15s
+  _monTimer=setInterval(()=>pollMonitor(id), 15000);
 }
 function toggleMonitor(id){
   const btn=document.getElementById('mon-toggle');

@@ -23,6 +23,7 @@
   16. 跑分趋势图   tools/test_bench_trend.py（首页徽章 / 趋势图 / 超售波动判定）
   17. 本地项目+UI状态 tools/test_local_project.py（表单字段二选一 / 启动入口 / 界面状态持久化）
   18. 手机访问第一阶段 tools/test_mobile_access.py（响应式抽屉 / 令牌层 / 下载速率 / 目录初始路径）
+  19. 监控提速三件套 tools/test_monitor_pool.py（SSH 连接池 / 单命令合并采集 / monitor-all 批量接口）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -225,6 +226,9 @@ def main():
         run_script('test_mobile_access',
                    [PY, os.path.join(TOOLS, 'test_mobile_access.py')],
                    'tools/test_mobile_access.py (手机访问第一阶段 / 下载速率 / 目录选择初始路径)')
+        run_script('test_monitor_pool',
+                   [PY, os.path.join(TOOLS, 'test_monitor_pool.py')],
+                   'tools/test_monitor_pool.py (监控 SSH 连接池 / 单命令合并采集 / monitor-all)')
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)
