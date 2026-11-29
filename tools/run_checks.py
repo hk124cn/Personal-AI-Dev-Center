@@ -25,6 +25,8 @@
   18. 手机访问第一阶段 tools/test_mobile_access.py（响应式抽屉 / 令牌层 / 下载速率 / 目录初始路径）
   19. 监控提速三件套 tools/test_monitor_pool.py（SSH 连接池 / 单命令合并采集 / monitor-all 批量接口）
   20. 仪表盘 SSH 按钮 tools/test_dash_ssh.mjs（两种视图渲染 / 阻止冒泡 / 图标重建）
+  21. AI 接入后端 tools/test_ai_bridge.py（独立令牌 / 幂等 upsert / 白名单 / 只写不删）
+  22. AI 接入前端 tools/test_ai_bridge_ui.py（Agent 中心配置卡 / 话术复制按钮）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -232,6 +234,12 @@ def main():
         run_script('test_monitor_pool',
                    [PY, os.path.join(TOOLS, 'test_monitor_pool.py')],
                    'tools/test_monitor_pool.py (监控 SSH 连接池 / 单命令合并采集 / monitor-all)')
+        run_script('test_ai_bridge',
+                   [PY, os.path.join(TOOLS, 'test_ai_bridge.py')],
+                   'tools/test_ai_bridge.py (AI 接入：独立令牌 / 幂等 upsert / 白名单 / 只写不删)')
+        run_script('test_ai_bridge_ui',
+                   [PY, os.path.join(TOOLS, 'test_ai_bridge_ui.py')],
+                   'tools/test_ai_bridge_ui.py (AI 接入配置卡 / 复制话术按钮)')
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)

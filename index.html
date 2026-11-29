@@ -740,6 +740,9 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 .dash-mon-card .dmc-title h4{font-size:14px;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dash-mon-card .dmc-title .dmc-sub{font-size:11px;color:var(--text-tertiary);margin-top:2px}
 .dash-mon-ssh,.dmr-right .dash-mon-ssh{flex-shrink:0;padding:4px 8px;font-size:11px;gap:4px}
+.ai-bridge-panel{margin-bottom:16px}
+.ai-bridge-panel .panel-body{padding:16px}
+.ai-bridge-panel textarea{resize:vertical;min-height:60px;font-family:var(--font-mono);font-size:12px}
 .dash-mon-card .dmc-rings{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;align-items:center;justify-items:center;margin:6px 0 10px}
 .dash-mon-mini-ring{width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;position:relative;background:conic-gradient(var(--ac,var(--accent)) calc(var(--p,0)*1%),var(--bg-elevated) 0);transition:background .4s var(--ease)}
 .dash-mon-mini-ring::before{content:'';position:absolute;inset:7px;border-radius:50%;background:var(--bg-card)}
@@ -911,7 +914,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.33';
+const APP_VERSION = '1.4.34';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -1025,6 +1028,7 @@ let todoIdCounter = 100;
 const state = {
   view:'dashboard', projectViewMode:'grouped', collapsedGroups:{}, alertsCollapsed:false, modal:null,
   dashMonMode:'ring', dashMonLive:true, _mon:{}, schedules:[], benchScores:{},
+  aiBridge:{enabled:false, token:'', allowed_roots:[]},
   servers:[
     {id:'ali',name:'阿里云轻量',provider:'阿里云',providerHue:24,cpu:2,ram:2,disk:'60G SSD',ip:'47.xx.xx.xx',region:'杭州',os:'Ubuntu 22.04',tools:['OpenClaw','Claude Code'],expiry:'2027-02-01',status:'online',projects:['ecommerce-platform','api-gateway'],sshPort:22,sshUser:'root',sshKey:'~/.ssh/ali_key'},
     {id:'tx',name:'腾讯云轻量',provider:'腾讯云',providerHue:210,cpu:4,ram:4,disk:'80G SSD',ip:'101.xx.xx.xx',region:'上海',os:'Ubuntu 22.04',tools:['OpenClaw','Claude Code'],expiry:'2027-05-15',status:'online',projects:['ai-chatbot','data-dashboard'],sshPort:22,sshUser:'root',sshKey:'~/.ssh/tx_key'},
@@ -2597,6 +2601,90 @@ function agentCollisions(){
   return Object.values(g).filter(x=>x.length>1);
 }
 
+/* ==================== AI 接入（外部 AI 自动登记项目） ==================== */
+function aiBridgeCardHTML(){
+  const b=state.aiBridge||{enabled:false,token:'',allowed_roots:[]};
+  const roots=(b.allowed_roots||[]).join('\n');
+  return `<div class="panel ai-bridge-panel"><div class="panel-head"><h3>${icon('bot')} AI 接入 · 让外部 AI 自动登记项目</h3></div>
+  <div class="panel-body">
+    <p style="font-size:12px;color:var(--text-secondary);line-height:1.7;margin:0 0 12px">
+      开启后，你用的任何 AI（Claude / Cursor / WorkBuddy…）都能扫描本地目录、把开发项目自动登记进面板。
+      面板不需要知道你用的是哪个 AI —— 只要把下面这段「接入话术」复制给它即可。
+    </p>
+    <div class="form-grid">
+      <div class="form-field">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" name="aib_enabled" ${b.enabled?'checked':''} style="accent-color:var(--accent)"> 启用 AI 接入
+        </label>
+        <span style="font-size:11px;color:var(--text-tertiary)">独立令牌，与手机访问令牌互不影响</span>
+      </div>
+      <div class="form-field"><label>可扫描目录白名单（每行一个绝对路径，留空=不限制）</label>
+        <textarea name="aib_roots" class="form-input" rows="3" placeholder="D:\\app&#10;D:\\yun_9527">${escapeHtml(roots)}</textarea>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;margin:12px 0;flex-wrap:wrap">
+      <input class="form-input" name="aib_token" value="${escapeHtml(b.token||'')}" placeholder="AI 接入令牌" style="flex:1;min-width:180px;font-size:12px" autocomplete="off">
+      <button class="btn btn-sm" onclick="genAIBridgeToken()" title="生成随机令牌">${icon('wand-2')} 生成</button>
+      <button class="btn btn-sm btn-primary" onclick="saveAIBridge()">${icon('save')} 保存</button>
+    </div>
+    <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+        <strong style="font-size:13px">${icon('clipboard')} 统一接入话术</strong>
+        <button class="btn btn-sm" onclick="copyAIBridgePrompt()">${icon('copy')} 复制话术</button>
+      </div>
+      <p style="font-size:11px;color:var(--text-tertiary);line-height:1.6;margin:0">
+        复制后发给你自己的 AI：「把 D:\\app 下面所有子项目同步进面板」。它会扫描目录、识别项目、自动登记。
+        重复同步不会建重复项；AI 只能写入白名单目录内的项目，且不能删除已有项目。
+      </p>
+    </div>
+  </div></div>`;
+}
+function genAIBridgeToken(){
+  var arr=new Uint8Array(12);
+  (window.crypto||{}).getRandomValues?crypto.getRandomValues(arr):arr.forEach(function(v,i){arr[i]=Math.floor(Math.random()*256);});
+  var tok=Array.prototype.map.call(arr,function(b){return ('0'+b.toString(16)).slice(-2);}).join('');
+  var el=document.querySelector('[name="aib_token"]');
+  if(el){el.value=tok;el.dispatchEvent(new Event('input',{bubbles:true}));}
+}
+async function saveAIBridge(){
+  const en=document.querySelector('[name="aib_enabled"]');
+  const tk=document.querySelector('[name="aib_token"]');
+  const rt=document.querySelector('[name="aib_roots"]');
+  if(!en||!tk||!rt) return;
+  const roots=rt.value.split('\n').map(s=>s.trim()).filter(Boolean);
+  try{
+    const headers={'Content-Type':'application/json'};
+    const old=(state.aiBridge||{}).token;
+    if(old) headers['X-AI-Token']=old;  // 改配置要带旧令牌
+    const res=await fetch(API_BASE+'/api/ai/config',{method:'PUT',headers:headers,
+      body:JSON.stringify({enabled:en.checked,token:tk.value.trim(),allowed_roots:roots})});
+    const d=await res.json();
+    if(!res.ok){showToast(d.detail||'保存失败','alert-circle');return;}
+    state.aiBridge={enabled:d.enabled,token:tk.value.trim(),allowed_roots:roots};
+    showToast('AI 接入配置已保存','check-circle');
+    render(); if(window.lucide) lucide.createIcons();
+  }catch(e){showToast('保存失败: '+e.message,'alert-circle');}
+}
+async function copyAIBridgePrompt(){
+  const b=state.aiBridge||{};
+  if(!b.enabled||!b.token){showToast('请先启用并保存 AI 接入配置','alert-circle');return;}
+  const roots=(b.allowed_roots||[]).length?b.allowed_roots.join('、'):'任意本地目录';
+  const prompt=`你在帮我维护「Personal AI Dev Center」项目管理面板。请执行以下任务：\n\n`+
+`1. 扫描我指定的本地开发目录（可传入单个项目目录，或一个含多个子项目的大目录）。\n`+
+`2. 识别其中每个独立的开发项目：读取 README / package.json / requirements.txt / pyproject.toml 等，提取项目名、简介、技术栈、启动方式（EXE/BAT）。\n`+
+`3. 把这些项目整理成 JSON，调用面板接口批量登记：\n\n`+
+`   POST http://127.0.0.1:8765/api/ai/ingest-projects\n`+
+`   Header: X-AI-Token: ${b.token}\n`+
+`   Body: {"projects":[{"name":"项目名","local_path":"完整路径","desc":"简介","tech_stack":["技术"],"launch_exe":"可选","launch_bat":"可选"}]}\n\n`+
+`4. 接口按 local_path 幂等匹配：已存在就更新、不存在就新建，重复执行不会产生重复项目。\n`+
+`   面板只接受白名单目录内的项目（当前白名单：${roots}），且只写不删。\n\n`+
+`现在请开始：扫描我告诉你的目录，识别项目并登记。完成后告诉我新建/更新/跳过了几个。`;
+  try{
+    await navigator.clipboard.writeText(prompt);
+    showToast('接入话术已复制，发给你的 AI 即可','check-circle');
+  }catch(e){showToast('复制失败，请检查浏览器权限','alert-circle');}
+}
+
 function viewAgents(){
   const collisions=agentCollisions();
   const collisionHTML = collisions.length? `
@@ -2633,6 +2721,7 @@ function viewAgents(){
   </div></div>`;
 
   return `
+  ${aiBridgeCardHTML()}
   <div class="agents-toolbar">
     <button class="btn btn-primary btn-sm" onclick="openAgentEditor()">${icon('plus')} 新建 Agent</button>
     <span class="agents-hint">每个 Agent 单独填写使用的大模型；同厂商 + 同模型 + 同 Key 会被标记为「撞车」</span>
@@ -5465,6 +5554,12 @@ async function fetchConfig() {
     if (config.remote_access) state.remoteAccess = {
       enabled: !!config.remote_access.enabled,
       token: config.remote_access.token || ''
+    };
+    // AI 接入配置（Agent 中心的「AI 接入」卡用）
+    if (config.ai_bridge) state.aiBridge = {
+      enabled: !!config.ai_bridge.enabled,
+      token: config.ai_bridge.token || '',
+      allowed_roots: config.ai_bridge.allowed_roots || []
     };
     render();
   } catch(e) {

@@ -20,7 +20,7 @@ from html.parser import HTMLParser
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
@@ -110,6 +110,30 @@ class ProjectModel(BaseModel):
     # ⚠️ 本地项目（server 为空）专用：本机启动方式。服务器项目不使用这些字段。
     launch_exe: str = ""   # 本地启动 EXE 路径（如 D:\app\xxx\app.exe）
     launch_bat: str = ""   # 本地启动 BAT/脚本路径（如 D:\app\xxx\start.bat）
+
+
+class AIBridgeConfigModel(BaseModel):
+    enabled: bool = False
+    token: str = ""
+    allowed_roots: List[str] = []  # AI 只能登记这些根目录下面的项目（Windows 盘符/UNC 均可）
+
+
+class AIIngestProjectModel(BaseModel):
+    """AI 扫盘后上报的单个项目。只接受白名单字段，绝不接收 id 之外的任意结构。"""
+    id: str = ""                 # 有则按 id 精确匹配；为空则按 local_path 匹配
+    name: str
+    local_path: str
+    desc: str = ""
+    tech_stack: List[str] = []
+    status: str = "dev"
+    priority: str = "medium"
+    launch_exe: str = ""
+    launch_bat: str = ""
+    url: str = ""
+
+
+class AIIngestRequest(BaseModel):
+    projects: List[AIIngestProjectModel] = []
 
 
 class AgentModel(BaseModel):
@@ -419,6 +443,161 @@ def update_remote_access(ra: RemoteAccessModel):
     # 绑定地址是启动时定的，改完要重启才对外生效（令牌校验是即时的）
     return {"success": True, "restart_required": True,
             "host": _REMOTE_STATE["host"]}
+
+
+# ==================== AI Bridge（外部 AI 自动登记项目，v1.4.34） ====================
+# 方向：外部 AI（用户自己的 Claude / Cursor / WorkBuddy…）扫描本地目录，
+#       把识别出的项目通过受控接口写回面板。与 remote_access 完全独立的两把钥匙：
+#       - remote_access 令牌：管全部 /api/*（手机访问）
+#       - ai_bridge 令牌：只管 /api/ai/*（AI 写项目），可单独撤销不影响手机。
+# 安全护栏：只写不删、白名单目录、字段白名单、来源标记 agent="ai"、幂等 upsert。
+
+def _ai_bridge_cfg() -> dict:
+    cfg = load_json(CONFIG_PATH) or {}
+    b = cfg.get("ai_bridge") or {}
+    return {
+        "enabled": bool(b.get("enabled")),
+        "token": str(b.get("token") or ""),
+        "allowed_roots": [str(x) for x in (b.get("allowed_roots") or []) if str(x).strip()],
+    }
+
+
+def _ai_token_ok(request) -> bool:
+    """AI 令牌校验：header X-AI-Token 或 query ?ai_token=。未启用/无令牌时一律拒绝。"""
+    b = _ai_bridge_cfg()
+    if not b["enabled"] or not b["token"]:
+        return False
+    supplied = request.headers.get("x-ai-token") or (request.query_params.get("ai_token") or "")
+    return supplied == b["token"]
+
+
+def _normalize_path(p: str) -> str:
+    """路径归一：统一斜杠、大小写（Windows 不区分大小写），用于白名单/幂等匹配。"""
+    s = str(p or "").strip().strip('"').replace("/", "\\")
+    return os.path.normcase(os.path.normpath(s)) if s else ""
+
+
+def _path_in_roots(path: str, roots: list) -> bool:
+    """path 是否落在某个 allowed_root 内（含根目录本身）。roots 为空 = 不限制。"""
+    if not roots:
+        return True
+    norm = _normalize_path(path)
+    if not norm:
+        return False
+    for r in roots:
+        nr = _normalize_path(r)
+        if nr and (norm == nr or norm.startswith(nr.rstrip("\\") + "\\")):
+            return True
+    return False
+
+
+@app.middleware("http")
+async def _ai_bridge_guard(request, call_next):
+    """只锁 /api/ai/* 的「写操作」；配置读写接口自身不能被自己的令牌锁住
+    （否则首次启用会陷入鸡生蛋）。配置接口仍受 remote_access 全局令牌约束，不会裸奔。"""
+    path = request.url.path
+    is_ai_write = path.startswith("/api/ai/") and path not in ("/api/ai/config",)
+    if is_ai_write and not _ai_token_ok(request):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"detail": "需要 AI 接入令牌（X-AI-Token）或 AI 接入未启用"},
+                            status_code=401)
+    return await call_next(request)
+
+
+@app.get("/api/ai/config")
+def get_ai_bridge_config():
+    """读取 AI 接入配置（令牌仅本地可见，与 remote_access 惯例一致）。"""
+    return _ai_bridge_cfg()
+
+
+@app.put("/api/ai/config")
+def set_ai_bridge_config(cfg: AIBridgeConfigModel, request: Request):
+    old = _ai_bridge_cfg()
+    # 已设令牌时，改配置必须带旧令牌（防本机其它进程偷偷篡改 AI 权限）
+    if old["token"]:
+        supplied = request.headers.get("x-ai-token") or (request.query_params.get("ai_token") or "")
+        if supplied != old["token"]:
+            raise HTTPException(401, "修改 AI 接入配置需带当前令牌")
+    token = cfg.token.strip()
+    if cfg.enabled and not token:
+        raise HTTPException(400, "启用 AI 接入必须先设置令牌")
+    # 白名单逐条校验必须是绝对路径，避免相对路径被当成任意位置
+    roots = []
+    for r in cfg.allowed_roots:
+        r = str(r).strip()
+        if not r:
+            continue
+        if not os.path.isabs(r):
+            raise HTTPException(400, "AI 可扫描目录必须是绝对路径: " + r)
+        roots.append(r)
+    config = load_json(CONFIG_PATH) or {"servers": [], "projects": []}
+    config["ai_bridge"] = {"enabled": bool(cfg.enabled), "token": token,
+                           "allowed_roots": roots}
+    save_config(config)
+    return {"success": True, "enabled": bool(cfg.enabled), "allowed_roots": roots}
+
+
+@app.post("/api/ai/ingest-projects")
+def ai_ingest_projects(req: AIIngestRequest):
+    """AI 扫盘后批量登记项目：按 id / local_path 幂等 upsert，只写不删。"""
+    config = load_json(CONFIG_PATH) or {"servers": [], "projects": []}
+    projects = config.setdefault("projects", [])
+    by_id = {p.get("id"): p for p in projects}
+    by_path = {_normalize_path(p.get("local_path")): p for p in projects
+               if _normalize_path(p.get("local_path"))}
+
+    created, updated, skipped, detail = 0, 0, 0, []
+    for item in req.projects:
+        norm = _normalize_path(item.local_path)
+        if not item.name.strip() or not norm:
+            skipped += 1
+            detail.append({"name": item.name, "path": item.local_path, "result": "skipped",
+                           "reason": "缺少名称或本地路径"})
+            continue
+        if not _path_in_roots(item.local_path, _ai_bridge_cfg()["allowed_roots"]):
+            skipped += 1
+            detail.append({"name": item.name, "path": item.local_path, "result": "skipped",
+                           "reason": "路径不在允许的白名单目录内"})
+            continue
+        # 只写不删：AI 上报的空字段不覆盖已有值（name/local_path 必填除外）
+        existing = by_id.get(item.id) if item.id else by_path.get(norm)
+        if existing is not None:
+            for key, val in (
+                ("name", item.name), ("local_path", item.local_path),
+                ("desc", item.desc), ("tech_stack", item.tech_stack),
+                ("status", item.status), ("priority", item.priority),
+                ("launch_exe", item.launch_exe), ("launch_bat", item.launch_bat),
+                ("url", item.url),
+            ):
+                # AI 传空 = 不修改该字段，防止误清用户手填的内容
+                if val not in (None, "", []):
+                    existing[key] = val
+            existing["agent"] = "ai"  # 来源标记：一眼筛出 AI 登记的项目
+            existing["ai_updated_at"] = datetime.now().isoformat(timespec="seconds")
+            updated += 1
+            result = "updated"
+        else:
+            pid = item.id or ("ai-" + __import__("uuid").uuid4().hex[:12])
+            new_p = {
+                "id": pid, "name": item.name, "local_path": item.local_path,
+                "desc": item.desc, "server": "", "status": item.status,
+                "priority": item.priority, "progress": 0,
+                "tech_stack": item.tech_stack, "features": [], "todos": [],
+                "lastUpdate": "", "agent": "ai", "remote_path": "",
+                "url": item.url, "launch_exe": item.launch_exe,
+                "launch_bat": item.launch_bat,
+                "ai_updated_at": datetime.now().isoformat(timespec="seconds"),
+            }
+            projects.append(new_p)
+            by_id[pid] = new_p
+            by_path[norm] = new_p
+            created += 1
+            result = "created"
+        detail.append({"id": existing.get("id") if existing is not None else pid,
+                       "name": item.name, "path": item.local_path, "result": result})
+    save_config(config)
+    return {"success": True, "created": created, "updated": updated,
+            "skipped": skipped, "detail": detail}
 
 
 def sync_active_llm_config(config: dict) -> None:
@@ -2001,6 +2180,7 @@ def get_full_config():
     _ra = config.get("remote_access") or {}
     result["remote_access"] = {"enabled": bool(_ra.get("enabled")),
                                "token": str(_ra.get("token") or "")}
+    result["ai_bridge"] = _ai_bridge_cfg()
     if "llm" in config:
         result["llm"] = config["llm"]
     if "llm_configs" in config:
