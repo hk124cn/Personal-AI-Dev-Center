@@ -738,6 +738,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 .dash-mon-card .dmc-title{flex:1;min-width:0}
 .dash-mon-card .dmc-title h4{font-size:14px;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dash-mon-card .dmc-title .dmc-sub{font-size:11px;color:var(--text-tertiary);margin-top:2px}
+.dash-mon-ssh,.dmr-right .dash-mon-ssh{flex-shrink:0;padding:4px 8px;font-size:11px;gap:4px}
 .dash-mon-card .dmc-rings{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;align-items:center;justify-items:center;margin:6px 0 10px}
 .dash-mon-mini-ring{width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;position:relative;background:conic-gradient(var(--ac,var(--accent)) calc(var(--p,0)*1%),var(--bg-elevated) 0);transition:background .4s var(--ease)}
 .dash-mon-mini-ring::before{content:'';position:absolute;inset:7px;border-radius:50%;background:var(--bg-card)}
@@ -909,7 +910,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.31';
+const APP_VERSION = '1.4.32';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -1837,6 +1838,12 @@ function viewDashboard(){
   <div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>${icon('folder-kanban')} ${t('panel_project_overview')}</h3><button class="btn btn-sm" onclick="navigate('projects')">${t('view_all')} ${icon('arrow-right')}</button></div><div class="panel-body">${state.projects.map(p=>{const srv=getServer(p.server);return`<div class="li" style="cursor:pointer" onclick="openProjectDetail('${p.id}')"><div class="li-icon" style="background:${p.status==='active'?'var(--green-muted)':p.status==='dev'?'var(--amber-muted)':'var(--blue-muted)'}"><div class="dot ${dotClass(p.status)}"></div></div><div class="li-body"><div class="li-title">${p.name}</div><div class="li-sub">${statusText(p.status)} · ${srv?srv.name:'-'}</div><div class="li-sub2">${syncBadgeHTML(p)} ${contentUpdateHTML(p)} ${progressBadgesHTML(p)}</div></div><div style="display:flex;align-items:center;gap:6px">${srv&&srv.sshUser?`<button class="btn btn-sm" onclick="event.stopPropagation();sshLogin('${srv.ip}',${srv.sshPort},'${srv.sshUser}','${srv.sshKey}')" title="${t('pd_ssh_login')}">${icon('terminal')} SSH</button>`:''}<div style="width:80px"><div class="progress"><div class="bar" style="width:${p.progress}%"></div></div><div style="font-size:10px;color:var(--text-tertiary);text-align:right;margin-top:2px">${p.progress}%</div></div></div></div>`}).join('')}</div></div>`}
 
 // ==================== DASHBOARD MONITOR ====================
+// 仪表盘监控卡上的 SSH 快捷按钮（服务器列表卡已有，这里补齐）
+// 父卡片有 onclick=openServerMonitor，必须 stopPropagation，否则点 SSH 会连带弹监控窗
+function dashSshBtn(s){
+  if(!s.sshUser) return '';
+  return `<button class="btn btn-sm dash-mon-ssh" title="SSH 登录" onclick="event.stopPropagation();sshLogin('${s.ip}',${s.sshPort},'${s.sshUser}','${s.sshKey}')">${icon('terminal')} SSH</button>`;
+}
 function renderDashMonRingGrid(){
   const srvs=state.servers.filter(s=>s.id!=='future');
   if(!srvs.length) return `<div class="empty" style="padding:28px">${icon('server')}<p>暂无服务器</p></div>`;
@@ -1849,6 +1856,7 @@ function renderDashMonRingGrid(){
       <div class="dmc-top">
         <div class="dmc-icon" style="background:${s.status==='online'?'var(--green-muted)':'var(--blue-muted)'}"><div class="dot ${dotClass(s.status)}"></div></div>
         <div class="dmc-title"><h4>${s.name} ${benchScoreBadge(s.id)}</h4><div class="dmc-sub">${s.cpu} ${t('unit_cores')} ${s.ram}G · ${s.region}</div></div>
+        ${dashSshBtn(s)}
       </div>
       <div class="dmc-rings">
         <div style="position:relative;display:flex;justify-content:center">
@@ -1901,6 +1909,7 @@ function renderDashMonBarList(){
         </div>
       </div>
       <div class="dmr-right">
+        ${dashSshBtn(s)}
         <span class="dmr-status tag ${s.status==='online'?'tag-green':'tag-blue'}">${statusText(s.status)}</span>
         <span class="dmr-days" id="dm-bar-days-${s.id}">${days==null?'—':(days+'天在线')}</span>
       </div>
@@ -1913,6 +1922,8 @@ function setDashMonMode(mode){
   saveUIState();
   const body=document.getElementById('dash-mon-panel-body');
   if(body) body.innerHTML = state.dashMonMode==='ring'?renderDashMonRingGrid():renderDashMonBarList();
+  // 重绘会吃掉 lucide 图标（含新增的 SSH 按钮），必须重建
+  if(window.lucide) lucide.createIcons();
   document.querySelectorAll('.dash-mon-toggle .tbtn').forEach(b=>{
     b.classList.toggle('active', (b.getAttribute('onclick')||'').includes("'"+mode+"'"));
   });

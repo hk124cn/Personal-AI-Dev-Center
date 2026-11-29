@@ -24,6 +24,7 @@
   17. 本地项目+UI状态 tools/test_local_project.py（表单字段二选一 / 启动入口 / 界面状态持久化）
   18. 手机访问第一阶段 tools/test_mobile_access.py（响应式抽屉 / 令牌层 / 下载速率 / 目录初始路径）
   19. 监控提速三件套 tools/test_monitor_pool.py（SSH 连接池 / 单命令合并采集 / monitor-all 批量接口）
+  20. 仪表盘 SSH 按钮 tools/test_dash_ssh.mjs（两种视图渲染 / 阻止冒泡 / 图标重建）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -189,6 +190,8 @@ def main():
                        'tools/test_syncbar.mjs')
             run_script('test_syncmerge', [NODE, os.path.join(TOOLS, 'test_syncmerge.mjs')],
                        'tools/test_syncmerge.mjs (问题不污染功能清单 / 内容时间换源)')
+            run_script('test_dash_ssh', [NODE, os.path.join(TOOLS, 'test_dash_ssh.mjs')],
+                       'tools/test_dash_ssh.mjs (仪表盘监控卡 SSH 按钮 / 两种视图 / 阻止冒泡)')
         else:
             record('tools/test_syncbar.mjs', False, '找不到 node')
         run_script('test_llm_speedup',
