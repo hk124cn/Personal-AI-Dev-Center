@@ -1417,11 +1417,32 @@ def _get_pooled_client(server: dict):
 
 
 def _parse_stat_line(s):
+    """解析 /proc/stat 的 cpu 聚合行。
+
+    字段顺序：user nice system idle iowait irq softirq steal [guest guest_nice]
+    ⚠️ v1.4.33 修正口径：此前取 parts[1:7] 把 iowait 算进 total 却没算进 idle，
+       导致小鸡 iowait 88% 时 cpu_percent 显示接近 100%（等磁盘被当成算 CPU）。
+       现在 iowait / steal 单列，cpu% = 100% - idle% - iowait%（与 top 一致）。
+       guest/guest_nice 已包含在 user/nice 里，不再重复计入 total。
+    """
     parts = s.split()
     if not parts or parts[0] != "cpu":
         return None
-    nums = [int(x) for x in parts[1:7]]
-    return {"total": sum(nums), "idle": nums[3]}
+    try:
+        vals = [int(x) for x in parts[1:9]]  # 8 项：user..steal
+    except (ValueError, IndexError):
+        return None
+    if len(vals) < 4:
+        return None
+    while len(vals) < 8:
+        vals.append(0)  # 老内核缺 softirq/steal 字段时补 0
+    user, nice, system, idle, iowait, irq, softirq, steal = vals
+    return {
+        "total": user + nice + system + idle + iowait + irq + softirq + steal,
+        "idle": idle,
+        "iowait": iowait,
+        "steal": steal,
+    }
 
 
 def _parse_netdev(s):
@@ -1487,7 +1508,8 @@ def _collect_metrics(client):
     """采集一次服务器资源指标（单次 exec），返回 (metrics, error)"""
     m = {
         "status": "ok", "hostname": None, "kernel": None, "cpu_cores": None,
-        "cpu_percent": None, "mem_total_mb": None, "mem_used_mb": None, "mem_percent": None,
+        "cpu_percent": None, "iowait_percent": None, "steal_percent": None,
+        "mem_total_mb": None, "mem_used_mb": None, "mem_percent": None,
         "disk_total_gb": None, "disk_used_gb": None, "disk_percent": None,
         "load1": None, "load5": None, "load15": None,
         "net_rx_kbps": None, "net_tx_kbps": None, "uptime_seconds": None,
@@ -1505,7 +1527,15 @@ def _collect_metrics(client):
         a, b = _parse_stat_line(cpu1), _parse_stat_line(cpu2)
         if a and b and b["total"] > a["total"]:
             di = b["total"] - a["total"]
-            m["cpu_percent"] = round(max(0.0, min(100.0, (di - (b["idle"] - a["idle"])) / di * 100)), 1)
+            # iowait / steal 都单列，不计入 CPU 使用率
+            # （iowait=等磁盘、steal=被宿主机抢走时间，都不是本机 CPU 在算）
+            # 口径与 top 一致：CPU% = 100% - idle% - iowait% - steal%
+            di_idle = b["idle"] - a["idle"]
+            di_iowait = b["iowait"] - a["iowait"]
+            di_steal = b["steal"] - a["steal"]
+            m["cpu_percent"] = round(max(0.0, min(100.0, (di - di_idle - di_iowait - di_steal) / di * 100)), 1)
+            m["iowait_percent"] = round(max(0.0, min(100.0, di_iowait / di * 100)), 1)
+            m["steal_percent"] = round(max(0.0, min(100.0, di_steal / di * 100)), 1)
 
         mi = sec.get("MEM", "")
         mt, ma = _grep_kv(mi, "MemTotal"), _grep_kv(mi, "MemAvailable")

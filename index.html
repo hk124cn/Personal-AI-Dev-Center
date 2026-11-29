@@ -616,6 +616,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 .mon-ring{width:96px;height:96px;border-radius:50%;display:flex;align-items:center;justify-content:center;margin:2px auto 0;position:relative;background:conic-gradient(var(--ac,var(--accent)) calc(var(--p,0)*1%),var(--bg-elevated) 0);transition:background .4s var(--ease)}
 .mon-ring::before{content:'';position:absolute;inset:9px;border-radius:50%;background:var(--bg-card)}
 .mon-ring .mc-val{position:relative;font-size:22px;font-weight:800;letter-spacing:-.5px}
+.mon-cpu-extra{text-align:center;font-size:11px;color:var(--text-tertiary);margin-top:6px;line-height:1.5}
 .mon-ring .mc-val small{font-size:12px;color:var(--text-tertiary);font-weight:400}
 .mon-bar{height:8px;border-radius:6px;background:var(--bg-elevated);overflow:hidden;margin-top:12px}
 .mon-bar > i{display:block;height:100%;border-radius:6px;background:var(--ac,var(--accent));transition:width .4s var(--ease),background .4s var(--ease)}
@@ -910,7 +911,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.32';
+const APP_VERSION = '1.4.33';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -3208,6 +3209,7 @@ function monitorHTML(s){
     <div class="mon-grid">
       <div class="mon-card"><div class="mc-label">${icon('cpu')} CPU 使用率</div>
         <div class="mon-ring" id="mon-cpu-ring" style="--p:0"><div class="mc-val" id="mon-cpu-val">0<small>%</small></div></div>
+        <div class="mon-cpu-extra" id="mon-cpu-extra"></div>
       </div>
       <div class="mon-card"><div class="mc-label">${icon('memory-stick')} 内存</div>
         <div class="mon-big" id="mon-mem-val">—</div>
@@ -3974,6 +3976,15 @@ async function pollMonitor(id){
     const ring=document.getElementById('mon-cpu-ring');
     if(ring){ring.style.setProperty('--p',cpu);ring.style.setProperty('--ac',pctColor(cpu));}
     const cv=document.getElementById('mon-cpu-val'); if(cv) cv.innerHTML=cpu+'<small>%</small>';
+    // iowait/steal 单列：高 iowait 时不该被当成 CPU 忙碌，单独提示才看得懂
+    const ce=document.getElementById('mon-cpu-extra');
+    if(ce){
+      const iw=d.iowait_percent, st=d.steal_percent;
+      const parts=[];
+      if(iw!=null&&iw>0) parts.push('IO 等待 '+iw+'%');
+      if(st!=null&&st>0) parts.push('宿主机抢占 '+st+'%');
+      ce.textContent=parts.length?parts.join(' · '):'';
+    }
     const mp=d.mem_percent??null;
     const mb=document.getElementById('mon-mem-bar'); if(mb){mb.style.width=(mp??0)+'%';mb.style.background=pctColor(mp);}
     setText('mon-mem-val', mp==null?'—':mp+'%');

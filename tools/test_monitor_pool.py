@@ -160,6 +160,67 @@ def test_collect_metrics():
 
 
 # --------------------------------------------------------------------------
+# 4b) CPU 口径修正（v1.4.33）：iowait/steal 不算 CPU 忙碌
+# --------------------------------------------------------------------------
+def test_cpu_accounting():
+    """复现 GCP 小鸡场景：iowait 88% 时旧口径会误报 CPU 100%。"""
+    from backend import app as A  # noqa: E402
+
+    class FakeChan:
+        def settimeout(self, t):
+            pass
+
+    def parse_with(stat1, stat2):
+        raw = FAKE_RAW.replace("cpu  100 0 0 100 0 0 0 0 0 0", stat1, 1)
+        raw = raw.replace("cpu  110 0 0 108 0 0 0 0 0 0", stat2, 1)
+
+        class FakeStdout:
+            channel = FakeChan()
+
+            def read(self):
+                return raw.encode()
+
+        class FakeClient:
+            def exec_command(self, cmd, timeout=None):
+                return None, FakeStdout(), None
+
+        return A._collect_metrics(FakeClient())[0]
+
+    # 小鸡场景：iowait 从 0 涨到 88，其它不变 → 旧公式 100%，新公式 0%
+    m = parse_with(
+        "cpu  100 0 0 100 0 0 0 0 0 0",
+        "cpu  100 0 0 100 88 0 0 0 0 0",
+    )
+    check("CPU 口径：iowait 激增不算 CPU 使用（旧口径会报 100%）",
+          m["cpu_percent"] == 0.0, str(m["cpu_percent"]))
+    check("CPU 口径：iowait 单列为 100%",
+          m["iowait_percent"] == 100.0, str(m["iowait_percent"]))
+
+    # steal 单列：steal 从 0 涨到 10，总增量 28（user+10、steal+10、idle+8）
+    m2 = parse_with(
+        "cpu  100 0 0 100 0 0 0 0 0 0",
+        "cpu  110 0 0 108 0 0 0 10 0 0",
+    )
+    check("CPU 口径：steal 单列（不被吞进 cpu%）",
+          m2["steal_percent"] is not None and m2["steal_percent"] > 0,
+          str(m2["steal_percent"]))
+    # 总增量 28 = user+10 + idle+8 + steal+10；扣掉 idle/iowait/steal 后 user 占 10/28=35.7
+    check("CPU 口径：steal 从 CPU% 扣除（不被当忙碌）",
+          m2["cpu_percent"] == 35.7, str(m2["cpu_percent"]))
+
+    # _parse_stat_line 字段数：8 项全解析，guest 不重复计入
+    p = A._parse_stat_line("cpu  1 2 3 4 5 6 7 8 9 10")
+    check("stat 解析：8 项 total=36（不含 guest/guest_nice）",
+          p["total"] == 36, str(p["total"]))
+    check("stat 解析：idle=4 / iowait=5 / steal=8",
+          (p["idle"], p["iowait"], p["steal"]) == (4, 5, 8), str(p))
+    check("stat 解析：字段不足补 0 不崩",
+          A._parse_stat_line("cpu  1 2 3 4")["iowait"] == 0)
+    check("stat 解析：非 cpu 行返回 None",
+          A._parse_stat_line("cpu0  1 2 3 4") is None)
+
+
+# --------------------------------------------------------------------------
 # 5) 连接池：复用 / 失效重建 / 指纹变化 / 裁剪
 # --------------------------------------------------------------------------
 class FakeTransport:
@@ -329,6 +390,7 @@ def main():
     test_frontend_static()
     test_split_markers()
     test_collect_metrics()
+    test_cpu_accounting()
     test_pool()
     test_api()
 
