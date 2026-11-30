@@ -19,7 +19,9 @@
 4. 点「**复制话术**」，把内容发给你的 AI
 5. 对 AI 说：「把 `D:\app` 下面所有子项目同步进面板」
 
-AI 会扫描、识别、调用接口登记，最后告诉你新建/更新/跳过几个。
+AI 会扫描、识别、调用**预检**接口，把每个项目的判断列给你（见下节）。到面板「Agent 中心 → 接入预检」勾选要写入的项，点「确认写入」才真正落库。
+
+> v1.4.35 起：**AI 只预检，不直接写**。这样你能一眼看出哪些是"服务器项目下载到本地"的副本，避免误建重复项目。旧的单步写入接口仍保留兼容。
 
 ## 接口
 
@@ -27,9 +29,29 @@ AI 会扫描、识别、调用接口登记，最后告诉你新建/更新/跳过
 
 读写接入配置。PUT 时若已设令牌，需带 `X-AI-Token: <当前令牌>` 才能改（防篡改）。启用但令牌为空会被拒绝。白名单必须是绝对路径。
 
-### `POST /api/ai/ingest-projects`
+### `POST /api/ai/check-projects` — 预检（dry-run）
 
-批量登记项目，**按 `local_path` 幂等 upsert**：
+AI 扫盘后先调这个，**只判断、不写 config.json**。返回每个项目的 `status`：
+
+| 状态 | 含义 | 默认勾选 |
+|---|---|---|
+| `new` | 未接入，将新建本地项目 | 是 |
+| `already` | 已接入本地项目，将更新填写的字段 | 是 |
+| `server_copy` | **已在服务器接入、只是下载到本地开发**：只在原项目补本地字段，不新建、不改来源 | 否（需你确认） |
+| `out_of_whitelist` / `invalid` | 白名单外 / 缺字段，跳过 | 否 |
+
+预检结果落草案（`%APPDATA%/Personal AI Dev Center/ai_pending.json`），你在面板勾选后由 `POST /api/ai/commit` 写入：
+
+```
+POST /api/ai/commit
+Body: {"keys": ["k0", "k1"]}     # keys 来自预检返回的 item.key
+```
+
+需要 AI 令牌的接口只有 `check-projects` / `ingest-projects`；`pending`（读草案）和 `commit`（面板确认）走面板自己的令牌。
+
+### `POST /api/ai/ingest-projects` — 旧的单步写入（兼容保留）
+
+批量登记项目，**按 `id` / `local_path` 幂等 upsert**：
 
 ```http
 POST http://127.0.0.1:8765/api/ai/ingest-projects
@@ -74,8 +96,21 @@ Content-Type: application/json
 | **只写不删** | 接口没有删除能力；AI 上报的空字段不覆盖用户手填内容 |
 | **来源标记** | AI 登记的项目打 `agent: "ai"` + `ai_updated_at`，一眼可筛 |
 | **幂等** | 同路径重复登记只更新不新建 |
+| **预检确认分离** | `check-projects` 只生成草案；`commit` 按勾选写入；服务器副本默认不勾选 |
+| **写入前备份** | 每次 commit / ingest 前自动备份 config.json（保留最近 10 份），恢复前再备一次 |
 
 ⚠️ 和手机访问一样：**不要把 8765 直接端口转发到公网**。Tailscale 等组网环境下用才安全。
+
+## 配置备份与恢复（v1.4.35）
+
+Agent 中心「配置备份与恢复」卡提供：
+
+- **自动备份**：每次 `commit` / `ingest-projects` 写入前自动快照 `config.json`，保留最近 10 份
+- **立即备份**：手动触发一次
+- **预览差异**：恢复前看到"哪些项目/服务器/Agent 会新增、删除、修改哪些字段"
+- **恢复**：用备份覆盖当前配置；恢复前先给当前配置再留一份安全快照，可二次回滚
+
+备份存在 `%APPDATA%/Personal AI Dev Center/backups/`，文件名 `config_YYYYMMDD_HHMMSS_微秒.json`。备份名后端做白名单校验，杜绝路径穿越。
 
 ## 与现有"AI 配置"的区别
 

@@ -27,6 +27,8 @@
   20. 仪表盘 SSH 按钮 tools/test_dash_ssh.mjs（两种视图渲染 / 阻止冒泡 / 图标重建）
   21. AI 接入后端 tools/test_ai_bridge.py（独立令牌 / 幂等 upsert / 白名单 / 只写不删）
   22. AI 接入前端 tools/test_ai_bridge_ui.py（Agent 中心配置卡 / 话术复制按钮）
+  23. 预检勾确认份 tools/test_ai_bridge_confirm.py + test_ai_confirm_ui.py（预检四类判断 /
+     勾选提交 / 服务器副本不重复 / 自动+手动备份恢复 / 前端勾选 UI）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -240,6 +242,12 @@ def main():
         run_script('test_ai_bridge_ui',
                    [PY, os.path.join(TOOLS, 'test_ai_bridge_ui.py')],
                    'tools/test_ai_bridge_ui.py (AI 接入配置卡 / 复制话术按钮)')
+        run_script('test_ai_bridge_confirm',
+                   [PY, os.path.join(TOOLS, 'test_ai_bridge_confirm.py')],
+                   'tools/test_ai_bridge_confirm.py (预检四类判断 / 勾选提交 / 服务器副本 / 备份恢复)')
+        run_script('test_ai_confirm_ui',
+                   [PY, os.path.join(TOOLS, 'test_ai_confirm_ui.py')],
+                   'tools/test_ai_confirm_ui.py (预检勾选 UI / 备份管理 UI)')
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)

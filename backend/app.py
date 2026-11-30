@@ -445,7 +445,7 @@ def update_remote_access(ra: RemoteAccessModel):
             "host": _REMOTE_STATE["host"]}
 
 
-# ==================== AI Bridge（外部 AI 自动登记项目，v1.4.34） ====================
+# ==================== AI Bridge（外部 AI 自动登记项目，v1.4.34；v1.4.35 加预检勾选 + 备份） ====================
 # 方向：外部 AI（用户自己的 Claude / Cursor / WorkBuddy…）扫描本地目录，
 #       把识别出的项目通过受控接口写回面板。与 remote_access 完全独立的两把钥匙：
 #       - remote_access 令牌：管全部 /api/*（手机访问）
@@ -496,7 +496,10 @@ async def _ai_bridge_guard(request, call_next):
     """只锁 /api/ai/* 的「写操作」；配置读写接口自身不能被自己的令牌锁住
     （否则首次启用会陷入鸡生蛋）。配置接口仍受 remote_access 全局令牌约束，不会裸奔。"""
     path = request.url.path
-    is_ai_write = path.startswith("/api/ai/") and path not in ("/api/ai/config",)
+    # /api/ai/pending 与 /api/ai/commit 是面板侧操作（读草案 / 用户勾选后写入），
+    # 走 remote_access 令牌即可；只有 AI 自己扫盘调用的 check/ingest 需要 AI 令牌。
+    _panel_ai_paths = ("/api/ai/config", "/api/ai/pending", "/api/ai/commit")
+    is_ai_write = path.startswith("/api/ai/") and path not in _panel_ai_paths
     if is_ai_write and not _ai_token_ok(request):
         from fastapi.responses import JSONResponse
         return JSONResponse({"detail": "需要 AI 接入令牌（X-AI-Token）或 AI 接入未启用"},
@@ -537,55 +540,107 @@ def set_ai_bridge_config(cfg: AIBridgeConfigModel, request: Request):
     return {"success": True, "enabled": bool(cfg.enabled), "allowed_roots": roots}
 
 
-@app.post("/api/ai/ingest-projects")
-def ai_ingest_projects(req: AIIngestRequest):
-    """AI 扫盘后批量登记项目：按 id / local_path 幂等 upsert，只写不删。"""
-    config = load_json(CONFIG_PATH) or {"servers": [], "projects": []}
+# ---------- 草案 / 备份路径（从 CONFIG_PATH 派生，便于测试 monkeypatch） ----------
+def _pending_path():
+    return Path(CONFIG_PATH).parent / "ai_pending.json"
+
+
+def _backup_dir():
+    return Path(CONFIG_PATH).parent / "backups"
+
+
+_BACKUP_NAME_RE = re.compile(r"^config_\d{8}_\d{6}_\d{6}\.json$")
+
+
+def _prune_backups(keep=10):
+    bdir = _backup_dir()
+    if not bdir.is_dir():
+        return
+    files = sorted((p for p in bdir.glob("config_*.json") if _BACKUP_NAME_RE.match(p.name)),
+                   reverse=True)
+    for p in files[keep:]:
+        try:
+            p.unlink()
+        except OSError:
+            pass
+
+
+def _auto_backup_config():
+    """写配置前留快照，返回备份文件名。失败不阻断主流程（静默跳过）。"""
+    try:
+        cfg = load_json(CONFIG_PATH)
+        if cfg is None:
+            return ""
+        bdir = _backup_dir()
+        bdir.mkdir(parents=True, exist_ok=True)
+        name = "config_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f") + ".json"
+        atomic_write_json(bdir / name, cfg)
+        _prune_backups(10)
+        return name
+    except Exception:
+        return ""
+
+
+def _apply_ingest_items(config, items):
+    """共享的幂等 upsert：check/commit/旧 ingest 都走这里，规则只有一份。"""
     projects = config.setdefault("projects", [])
-    by_id = {p.get("id"): p for p in projects}
-    by_path = {_normalize_path(p.get("local_path")): p for p in projects
-               if _normalize_path(p.get("local_path"))}
+    by_id = {p.get("id"): p for p in projects if p.get("id")}
+    by_path = {}
+    for p in projects:
+        n = _normalize_path(p.get("local_path"))
+        if n:
+            by_path[n] = p
 
     created, updated, skipped, detail = 0, 0, 0, []
-    for item in req.projects:
-        norm = _normalize_path(item.local_path)
-        if not item.name.strip() or not norm:
+    for raw in items:
+        item = raw if isinstance(raw, dict) else raw.dict()
+        name = str(item.get("name") or "").strip()
+        norm = _normalize_path(item.get("local_path"))
+        if not name or not norm:
             skipped += 1
-            detail.append({"name": item.name, "path": item.local_path, "result": "skipped",
-                           "reason": "缺少名称或本地路径"})
+            detail.append({"name": name, "path": item.get("local_path", ""),
+                           "result": "skipped", "reason": "缺少名称或本地路径"})
             continue
-        if not _path_in_roots(item.local_path, _ai_bridge_cfg()["allowed_roots"]):
+        if not _path_in_roots(item.get("local_path", ""), _ai_bridge_cfg()["allowed_roots"]):
             skipped += 1
-            detail.append({"name": item.name, "path": item.local_path, "result": "skipped",
-                           "reason": "路径不在允许的白名单目录内"})
+            detail.append({"name": name, "path": item.local_path if hasattr(item, "local_path") else item.get("local_path", ""),
+                           "result": "skipped", "reason": "路径不在允许的白名单目录内"})
             continue
-        # 只写不删：AI 上报的空字段不覆盖已有值（name/local_path 必填除外）
-        existing = by_id.get(item.id) if item.id else by_path.get(norm)
+        existing = by_id.get(item.get("id", "")) if item.get("id") else by_path.get(norm)
         if existing is not None:
-            for key, val in (
-                ("name", item.name), ("local_path", item.local_path),
-                ("desc", item.desc), ("tech_stack", item.tech_stack),
-                ("status", item.status), ("priority", item.priority),
-                ("launch_exe", item.launch_exe), ("launch_bat", item.launch_bat),
-                ("url", item.url),
-            ):
-                # AI 传空 = 不修改该字段，防止误清用户手填的内容
-                if val not in (None, "", []):
-                    existing[key] = val
-            existing["agent"] = "ai"  # 来源标记：一眼筛出 AI 登记的项目
-            existing["ai_updated_at"] = datetime.now().isoformat(timespec="seconds")
+            if existing.get("server"):
+                # 服务器项目的本地副本：只补本地字段，绝不改写 agent / 状态 / 服务器关联
+                for key in ("local_path", "launch_exe", "launch_bat"):
+                    val = item.get(key)
+                    if val not in (None, "", []) and not existing.get(key):
+                        existing[key] = val
+                existing["ai_local_copy_at"] = datetime.now().isoformat(timespec="seconds")
+                result = "linked"
+            else:
+                for key, val in (
+                    ("name", item.get("name")), ("local_path", item.get("local_path")),
+                    ("desc", item.get("desc")), ("tech_stack", item.get("tech_stack")),
+                    ("status", item.get("status")), ("priority", item.get("priority")),
+                    ("launch_exe", item.get("launch_exe")), ("launch_bat", item.get("launch_bat")),
+                    ("url", item.get("url")),
+                ):
+                    # AI 传空 = 不修改该字段，防止误清用户手填的内容
+                    if val not in (None, "", []):
+                        existing[key] = val
+                existing["agent"] = "ai"
+                existing["ai_updated_at"] = datetime.now().isoformat(timespec="seconds")
+                result = "updated"
             updated += 1
-            result = "updated"
         else:
-            pid = item.id or ("ai-" + __import__("uuid").uuid4().hex[:12])
+            pid = item.get("id") or ("ai-" + __import__("uuid").uuid4().hex[:12])
             new_p = {
-                "id": pid, "name": item.name, "local_path": item.local_path,
-                "desc": item.desc, "server": "", "status": item.status,
-                "priority": item.priority, "progress": 0,
-                "tech_stack": item.tech_stack, "features": [], "todos": [],
+                "id": pid, "name": name, "local_path": item.get("local_path"),
+                "desc": item.get("desc", ""), "server": "", "status": item.get("status", "dev"),
+                "priority": item.get("priority", "medium"), "progress": 0,
+                "tech_stack": item.get("tech_stack", []), "features": [], "todos": [],
                 "lastUpdate": "", "agent": "ai", "remote_path": "",
-                "url": item.url, "launch_exe": item.launch_exe,
-                "launch_bat": item.launch_bat,
+                "url": item.get("url", ""), "launch_exe": item.get("launch_exe", ""),
+                "launch_bat": item.get("launch_bat", ""),
                 "ai_updated_at": datetime.now().isoformat(timespec="seconds"),
             }
             projects.append(new_p)
@@ -594,10 +649,184 @@ def ai_ingest_projects(req: AIIngestRequest):
             created += 1
             result = "created"
         detail.append({"id": existing.get("id") if existing is not None else pid,
-                       "name": item.name, "path": item.local_path, "result": result})
+                       "name": name, "path": item.get("local_path", ""), "result": result})
+    return created, updated, skipped, detail
+
+
+@app.post("/api/ai/check-projects")
+def ai_check_projects(req: AIIngestRequest):
+    """预检（dry-run）：只判断状态并落草案，绝不改 config.json。"""
+    config = load_json(CONFIG_PATH) or {"servers": [], "projects": []}
+    projects = config.get("projects", [])
+    by_id = {p.get("id"): p for p in projects if p.get("id")}
+    by_path = {}
+    for p in projects:
+        n = _normalize_path(p.get("local_path"))
+        if n:
+            by_path[n] = p
+    roots = _ai_bridge_cfg()["allowed_roots"]
+    payload_keys = ("id", "name", "local_path", "desc", "tech_stack", "status",
+                    "priority", "launch_exe", "launch_bat", "url")
+    items = []
+    for idx, raw in enumerate(req.projects):
+        d = raw.dict()
+        name = str(d.get("name") or "").strip()
+        norm = _normalize_path(d.get("local_path"))
+        base = {"key": "k%d" % idx, "name": name, "local_path": d.get("local_path", ""),
+                "payload": {k: d.get(k) for k in payload_keys}}
+        existing = None
+        if not name or not norm:
+            status, reason, suggested = "invalid", "缺少名称或本地路径", False
+        elif not _path_in_roots(d.get("local_path", ""), roots):
+            status, reason, suggested = "out_of_whitelist", "路径不在允许的白名单目录内", False
+        else:
+            existing = by_id.get(d.get("id", "")) if d.get("id") else by_path.get(norm)
+            if existing is None:
+                status, reason, suggested = "new", "未接入，将新建本地项目", True
+            elif existing.get("server"):
+                status = "server_copy"
+                reason = "已作为服务器项目「%s」接入：只补本地路径/启动方式，不改来源" % existing.get("server")
+                suggested = False
+            else:
+                status, reason, suggested = "already", "已接入本地项目，将更新填写的字段", True
+        base["status"] = status
+        base["reason"] = reason
+        base["suggested"] = suggested
+        base["existing_id"] = existing.get("id", "") if existing is not None else ""
+        items.append(base)
+    draft_time = datetime.now().isoformat(timespec="seconds")
+    atomic_write_json(_pending_path(), {"created_at": draft_time, "items": items})
+    counts = {}
+    for it in items:
+        counts[it["status"]] = counts.get(it["status"], 0) + 1
+    return {"success": True, "created_at": draft_time, "items": items, "counts": counts}
+
+
+@app.get("/api/ai/pending")
+def ai_get_pending():
+    """面板读取预检草案（面板侧操作，不受 AI 令牌中间件约束）。"""
+    d = load_json(_pending_path())
+    if not d:
+        return {"exists": False, "created_at": "", "items": []}
+    return {"exists": True, "created_at": d.get("created_at", ""), "items": d.get("items", [])}
+
+
+class AICommitModel(BaseModel):
+    keys: List[str] = []
+
+
+@app.post("/api/ai/commit")
+def ai_commit(body: AICommitModel):
+    """面板确认写入：只处理勾选的 key，用草案里保存的 payload（防串改）。"""
+    draft = load_json(_pending_path())
+    if not draft or not draft.get("items"):
+        raise HTTPException(400, "没有待确认的预检草案，请先让 AI 执行预检")
+    keys = set(body.keys or [])
+    if not keys:
+        raise HTTPException(400, "没有勾选任何项目")
+    selected = [it for it in draft["items"] if it.get("key") in keys]
+    if not selected:
+        raise HTTPException(400, "勾选的项目不在当前草案中，请重新预检")
+    config = load_json(CONFIG_PATH) or {"servers": [], "projects": []}
+    backup = _auto_backup_config()
+    created, updated, skipped, detail = _apply_ingest_items(
+        config, [it.get("payload", {}) for it in selected])
+    save_config(config)
+    try:
+        _pending_path().unlink()
+    except OSError:
+        pass
+    return {"success": True, "committed": len(selected), "backup": backup,
+            "created": created, "updated": updated, "skipped": skipped, "detail": detail}
+
+
+@app.post("/api/ai/ingest-projects")
+def ai_ingest_projects(req: AIIngestRequest):
+    """旧入口（AI 直接写）：保留兼容，写入前自动备份。"""
+    config = load_json(CONFIG_PATH) or {"servers": [], "projects": []}
+    _auto_backup_config()
+    created, updated, skipped, detail = _apply_ingest_items(config, req.projects)
     save_config(config)
     return {"success": True, "created": created, "updated": updated,
             "skipped": skipped, "detail": detail}
+
+
+# ==================== 配置备份 / 恢复 ====================
+@app.get("/api/backup/list")
+def backup_list():
+    bdir = _backup_dir()
+    out = []
+    if bdir.is_dir():
+        for p in bdir.glob("config_*.json"):
+            if not _BACKUP_NAME_RE.match(p.name):
+                continue
+            st = p.stat()
+            out.append({"name": p.name, "size": st.st_size,
+                        "created_at": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")})
+    out.sort(key=lambda x: x["name"], reverse=True)
+    return {"items": out, "dir": str(bdir)}
+
+
+@app.post("/api/backup/create")
+def backup_create():
+    name = _auto_backup_config()
+    if not name:
+        raise HTTPException(500, "备份失败：配置不可读或目录不可写")
+    return {"success": True, "name": name}
+
+
+def _diff_configs(current, backup):
+    """描述「从当前恢复到备份」会有哪些变化，供 UI 预览。"""
+    changes = []
+    scopes = (("servers", "服务器"), ("projects", "项目"), ("agents", "Agent"), ("assets", "资产"))
+    for key, label in scopes:
+        cur_list = current.get(key) or []
+        bak_list = backup.get(key) or []
+        cur = {str(x.get("id") or x.get("name")): x for x in cur_list if isinstance(x, dict)}
+        bak = {str(x.get("id") or x.get("name")): x for x in bak_list if isinstance(x, dict)}
+        for k in sorted(bak.keys() - cur.keys()):
+            changes.append({"scope": label, "type": "added", "name": str(bak[k].get("name", k))})
+        for k in sorted(cur.keys() - bak.keys()):
+            changes.append({"scope": label, "type": "removed", "name": str(cur[k].get("name", k))})
+        for k in sorted(cur.keys() & bak.keys()):
+            diffs = [f for f in set(cur[k]) | set(bak[k])
+                     if cur[k].get(f) != bak[k].get(f) and f not in ("ai_updated_at", "ai_local_copy_at")]
+            if diffs:
+                changes.append({"scope": label, "type": "changed",
+                                "name": str(cur[k].get("name", k)), "fields": ", ".join(sorted(diffs))})
+    return changes
+
+
+@app.get("/api/backup/preview")
+def backup_preview(name: str = ""):
+    if not _BACKUP_NAME_RE.match(name):
+        raise HTTPException(400, "备份名不合法")
+    p = _backup_dir() / name
+    if not p.is_file():
+        raise HTTPException(404, "备份不存在")
+    backup = load_json(p) or {}
+    current = load_json(CONFIG_PATH) or {}
+    return {"success": True, "name": name, "changes": _diff_configs(current, backup)}
+
+
+class BackupRestoreModel(BaseModel):
+    name: str
+
+
+@app.post("/api/backup/restore")
+def backup_restore(body: BackupRestoreModel):
+    if not _BACKUP_NAME_RE.match(body.name):
+        raise HTTPException(400, "备份名不合法")
+    p = _backup_dir() / body.name
+    if not p.is_file():
+        raise HTTPException(404, "备份不存在")
+    backup = load_json(p)
+    if not isinstance(backup, dict):
+        raise HTTPException(400, "备份内容格式不合法")
+    safety = _auto_backup_config()  # 恢复前先给当前留一份，可再次回滚
+    save_config(backup)
+    _refresh_remote_state(force=True)
+    return {"success": True, "restored_from": body.name, "safety_backup": safety}
 
 
 def sync_active_llm_config(config: dict) -> None:

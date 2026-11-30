@@ -35,10 +35,10 @@ def grab(src, name):
 
 def test_static():
     src = io.open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
-    check("静态：Agent 中心挂了 AI 接入卡", "${aiBridgeCardHTML()}\n  <div class=\"agents-toolbar\"" in src)
+    check("静态：Agent 中心挂了 AI 接入卡", "${aiBridgeCardHTML()}" in src and "${aiPendingCardHTML()}" in src)
     check("静态：有复制话术按钮", "copyAIBridgePrompt()" in src)
     check("静态：有令牌生成按钮", "genAIBridgeToken()" in src)
-    check("静态：话术含接口地址", "/api/ingest-projects" in src or "/api/ai/ingest-projects" in src)
+    check("静态：话术含预检接口地址", "/api/ai/check-projects" in src)
     check("静态：fetchConfig 读取 ai_bridge", "config.ai_bridge" in src)
     check("静态：state 有 aiBridge 初值", "aiBridge:{enabled:false" in src)
     check("静态：textarea 不塞 onclick（防截断）",

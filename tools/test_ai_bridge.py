@@ -130,7 +130,7 @@ def test_static():
     check("静态：只写不删（无 delete 逻辑）",
           "ai_ingest_projects" in src and "@app.delete(\"/api/ai/" not in src)
     check("静态：来源标记 agent=ai", 'existing["agent"] = "ai"' in src)
-    check("静态：白名单校验", "_path_in_roots(item.local_path" in src)
+    check("静态：白名单校验", "_path_in_roots(item.get(\"local_path\"" in src)
 
 
 def main():

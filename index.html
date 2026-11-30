@@ -743,6 +743,26 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 .ai-bridge-panel{margin-bottom:16px}
 .ai-bridge-panel .panel-body{padding:16px}
 .ai-bridge-panel textarea{resize:vertical;min-height:60px;font-family:var(--font-mono);font-size:12px}
+.ai-precheck-tbl{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+.ai-precheck-tbl th,.ai-precheck-tbl td{padding:7px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:middle}
+.ai-precheck-tbl th{color:var(--text-secondary);font-weight:500;font-size:11px}
+.ai-precheck-tbl tr:last-child td{border-bottom:none}
+.ai-precheck-tbl .pc-name{font-weight:500}
+.ai-precheck-tbl .pc-path{font-family:var(--font-mono);font-size:11px;color:var(--text-tertiary);word-break:break-all}
+.ai-precheck-tbl .pc-reason{font-size:11px;color:var(--text-secondary);line-height:1.5;max-width:280px}
+.ai-status-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:10px;font-size:10px;white-space:nowrap}
+.ai-status-new{background:rgba(34,197,94,.12);color:#22c55e}
+.ai-status-already{background:rgba(59,130,246,.12);color:#3b82f6}
+.ai-status-server_copy{background:rgba(245,158,11,.14);color:#f59e0b}
+.ai-status-out_of_whitelist,.ai-status-invalid{background:rgba(239,68,68,.12);color:#ef4444}
+.ai-precheck-hint{font-size:11px;color:var(--text-tertiary);line-height:1.6;margin:8px 0 0}
+.bk-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border);font-size:12px;flex-wrap:wrap}
+.bk-row:last-child{border-bottom:none}
+.bk-name{font-family:var(--font-mono);font-size:11px;flex:1;min-width:180px}
+.bk-time{color:var(--text-tertiary);font-size:11px}
+.bk-size{color:var(--text-tertiary);font-size:11px;min-width:52px}
+.bk-chg{padding:6px 0;font-size:12px;line-height:1.6}
+.bk-chg .bk-tag{display:inline-block;min-width:52px;font-size:10px;padding:1px 6px;border-radius:8px;margin-right:6px}
 .dash-mon-card .dmc-rings{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;align-items:center;justify-items:center;margin:6px 0 10px}
 .dash-mon-mini-ring{width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;position:relative;background:conic-gradient(var(--ac,var(--accent)) calc(var(--p,0)*1%),var(--bg-elevated) 0);transition:background .4s var(--ease)}
 .dash-mon-mini-ring::before{content:'';position:absolute;inset:7px;border-radius:50%;background:var(--bg-card)}
@@ -914,7 +934,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.34';
+const APP_VERSION = '1.4.35';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -1029,6 +1049,7 @@ const state = {
   view:'dashboard', projectViewMode:'grouped', collapsedGroups:{}, alertsCollapsed:false, modal:null,
   dashMonMode:'ring', dashMonLive:true, _mon:{}, schedules:[], benchScores:{},
   aiBridge:{enabled:false, token:'', allowed_roots:[]},
+  aiPending:{exists:false, created_at:'', items:[]}, aiChecked:{}, backups:[],
   servers:[
     {id:'ali',name:'阿里云轻量',provider:'阿里云',providerHue:24,cpu:2,ram:2,disk:'60G SSD',ip:'47.xx.xx.xx',region:'杭州',os:'Ubuntu 22.04',tools:['OpenClaw','Claude Code'],expiry:'2027-02-01',status:'online',projects:['ecommerce-platform','api-gateway'],sshPort:22,sshUser:'root',sshKey:'~/.ssh/ali_key'},
     {id:'tx',name:'腾讯云轻量',provider:'腾讯云',providerHue:210,cpu:4,ram:4,disk:'80G SSD',ip:'101.xx.xx.xx',region:'上海',os:'Ubuntu 22.04',tools:['OpenClaw','Claude Code'],expiry:'2027-05-15',status:'online',projects:['ai-chatbot','data-dashboard'],sshPort:22,sshUser:'root',sshKey:'~/.ssh/tx_key'},
@@ -2639,6 +2660,127 @@ function aiBridgeCardHTML(){
     </div>
   </div></div>`;
 }
+
+// ===== 接入预检：AI 扫盘后先 check（dry-run），面板列出判断结果，用户勾选再 commit =====
+const AI_STATUS_LABEL={new:'新项目',already:'已接入',server_copy:'服务器副本',out_of_whitelist:'白名单外',invalid:'无效'};
+function aiPendingCardHTML(){
+  const p=state.aiPending||{exists:false,items:[]};
+  const items=p.items||[];
+  let body;
+  if(!p.exists||!items.length){
+    body=`<p class="ai-precheck-hint">暂无预检草案。让 AI 调用 <code>/api/ai/check-projects</code> 预检后，判断结果会显示在这里；你勾选确认后才会真正写入。旧方式的 <code>/api/ai/ingest-projects</code> 仍可直接写入（写入前自动备份）。</p>`;
+  }else{
+    const rows=items.map(it=>{
+      const checked=it.key in state.aiChecked?!!state.aiChecked[it.key]:!!it.suggested;
+      const canPick=it.suggested||it.status==='server_copy';
+      const cls=AI_STATUS_LABEL[it.status]?'ai-status-'+it.status:'ai-status-invalid';
+      return `<tr><td style="width:28px"><input type="checkbox" data-ai-key="${it.key}" ${checked?'checked':''} ${canPick?'':'disabled'} style="accent-color:var(--accent)"></td>`+
+        `<td><span class="pc-name">${escapeHtml(it.name||'(未命名)')}</span><div class="pc-path">${escapeHtml(it.local_path||'')}</div></td>`+
+        `<td><span class="ai-status-chip ${cls}">${AI_STATUS_LABEL[it.status]||it.status}</span>${it.existing_id?`<div class="pc-path">${escapeHtml(it.existing_id)}</div>`:''}</td>`+
+        `<td><div class="pc-reason">${escapeHtml(it.reason||'')}</div></td></tr>`;
+    }).join('');
+    const picked=items.filter(it=>(it.key in state.aiChecked?!!state.aiChecked[it.key]:!!it.suggested)).length;
+    body=`<div style="font-size:11px;color:var(--text-tertiary);margin-bottom:4px">预检时间 ${escapeHtml(p.created_at||'')} · 共 ${items.length} 项，默认建议 ${items.filter(i=>i.suggested).length} 项</div>`+
+      `<table class="ai-precheck-tbl"><thead><tr><th></th><th>项目 / 路径</th><th>判断</th><th>说明</th></tr></thead><tbody>${rows}</tbody></table>`+
+      `<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center">`+
+        `<button class="btn btn-sm btn-primary" onclick="commitAIPending()">${icon('check-circle')} 确认写入（已选 ${picked} 项）</button>`+
+        `<button class="btn btn-sm" onclick="refreshAIPending()">${icon('refresh-cw')} 重新拉取</button>`+
+        `<span class="ai-precheck-hint" style="margin:0">服务器副本默认不勾选；勾选后只在原服务器项目上补本地字段，不会重复建项或改来源。</span>`+
+      `</div>`;
+  }
+  return `<div class="panel ai-bridge-panel"><div class="panel-head"><h3>${icon('scan-search')} 接入预检 · 勾选确认</h3>`+
+    `<button class="btn btn-sm" onclick="refreshAIPending()">${icon('refresh-cw')} 刷新</button></div><div class="panel-body">${body}</div></div>`;
+}
+async function refreshAIPending(resetChecks){
+  try{
+    const res=await fetch(API_BASE+'/api/ai/pending');
+    if(!res.ok)return;
+    const d=await res.json();
+    state.aiPending={exists:!!d.exists,created_at:d.created_at||'',items:d.items||[]};
+    if(resetChecks!==false) state.aiChecked={};
+    render(); if(window.lucide)lucide.createIcons();
+  }catch(e){showToast('读取预检草案失败: '+e.message,'alert-circle');}
+}
+document.addEventListener('change',function(e){
+  const el=e.target;
+  if(el&&el.matches&&el.matches('[data-ai-key]')){
+    state.aiChecked[el.getAttribute('data-ai-key')]=el.checked;
+    const btn=document.querySelector('.ai-bridge-panel .btn-primary');
+    if(btn){
+      const picked=((state.aiPending||{}).items||[]).filter(it=>(it.key in state.aiChecked?!!state.aiChecked[it.key]:!!it.suggested)).length;
+      const sp=btn.querySelector('span'); if(sp)sp.textContent=' 确认写入（已选 '+picked+' 项）';
+    }
+  }
+});
+async function commitAIPending(){
+  const items=((state.aiPending||{}).items||[]);
+  const keys=items.filter(it=>(it.key in state.aiChecked?!!state.aiChecked[it.key]:!!it.suggested)).map(it=>it.key);
+  if(!keys.length){showToast('请先勾选要写入的项目','alert-circle');return;}
+  try{
+    const res=await fetch(API_BASE+'/api/ai/commit',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({keys:keys})});
+    const d=await res.json();
+    if(!res.ok){showToast(d.detail||'写入失败','alert-circle');return;}
+    showToast(`已写入：新建 ${d.created} / 更新 ${d.updated} / 跳过 ${d.skipped}，备份 ${d.backup||'已生成'}`,'check-circle');
+    state.aiChecked={};
+    await Promise.all([refreshAIPending(false),fetchConfig()]);
+  }catch(e){showToast('确认写入失败: '+e.message,'alert-circle');}
+}
+
+// ===== 配置备份 / 恢复（AI 写入前也会自动备份） =====
+function backupCardHTML(){
+  const list=state.backups||[];
+  const rows=list.length?list.map(b=>`<div class="bk-row">`+
+    `<span class="bk-name">${escapeHtml(b.name)}</span><span class="bk-time">${escapeHtml(b.created_at||'')}</span>`+
+    `<span class="bk-size">${((b.size||0)/1024).toFixed(1)} KB</span>`+
+    `<button class="btn btn-sm" onclick="previewBackup('${escapeHtml(b.name)}')">${icon('eye')} 预览差异</button>`+
+    `<button class="btn btn-sm" onclick="restoreBackup('${escapeHtml(b.name)}')">${icon('rotate-ccw')} 恢复</button></div>`).join('')
+    :'<p class="ai-precheck-hint">暂无备份。每次 AI 写入前会自动留一份，也可以点「立即备份」手动创建（保留最近 10 份）。</p>';
+  return `<div class="panel ai-bridge-panel"><div class="panel-head"><h3>${icon('archive')} 配置备份与恢复</h3>`+
+    `<button class="btn btn-sm" onclick="createBackupNow()">${icon('plus')} 立即备份</button></div><div class="panel-body">${rows}</div></div>`;
+}
+async function loadBackups(){
+  try{
+    const res=await fetch(API_BASE+'/api/backup/list');
+    if(!res.ok)return;
+    state.backups=(await res.json()).items||[];
+    if(state.view==='agents'){render();if(window.lucide)lucide.createIcons();}
+  }catch(e){}
+}
+async function createBackupNow(){
+  try{
+    const res=await fetch(API_BASE+'/api/backup/create',{method:'POST'});
+    const d=await res.json();
+    if(!res.ok){showToast(d.detail||'备份失败','alert-circle');return;}
+    showToast('已备份 '+d.name,'check-circle');
+    await loadBackups();
+  }catch(e){showToast('备份失败: '+e.message,'alert-circle');}
+}
+async function previewBackup(name){
+  try{
+    const res=await fetch(API_BASE+'/api/backup/preview?name='+encodeURIComponent(name));
+    const d=await res.json();
+    if(!res.ok){showToast(d.detail||'预览失败','alert-circle');return;}
+    const ch=d.changes||[];
+    const body=ch.length?ch.map(c=>{
+      const tag=c.type==='added'?'新增':c.type==='removed'?'删除':'修改';
+      return `<div class="bk-chg"><span class="bk-tag ai-status-${c.type==='added'?'new':c.type==='removed'?'invalid':'server_copy'}">${escapeHtml(c.scope)} · ${tag}</span>${escapeHtml(c.name)}${c.fields?' <span style="color:var(--text-tertiary)">('+escapeHtml(c.fields)+')</span>':''}</div>`;
+    }).join(''):'<p class="ai-precheck-hint">该备份与当前配置内容一致，无差异。</p>';
+    state.modal={title:'备份差异预览 · '+name,body:body+'<p class="ai-precheck-hint" style="margin-top:12px">恢复会用此备份覆盖当前配置；恢复前系统会再自动备份一次当前配置，可再次回滚。</p>'};
+    render();if(window.lucide)lucide.createIcons();
+  }catch(e){showToast('预览失败: '+e.message,'alert-circle');}
+}
+async function restoreBackup(name){
+  if(!confirm('确定恢复备份 '+name+'？当前配置会先自动备份，然后再被覆盖。'))return;
+  try{
+    const res=await fetch(API_BASE+'/api/backup/restore',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name:name})});
+    const d=await res.json();
+    if(!res.ok){showToast(d.detail||'恢复失败','alert-circle');return;}
+    showToast('已恢复 '+name,'check-circle');
+    await Promise.all([loadBackups(),fetchConfig()]);
+  }catch(e){showToast('恢复失败: '+e.message,'alert-circle');}
+}
 function genAIBridgeToken(){
   var arr=new Uint8Array(12);
   (window.crypto||{}).getRandomValues?crypto.getRandomValues(arr):arr.forEach(function(v,i){arr[i]=Math.floor(Math.random()*256);});
@@ -2672,13 +2814,15 @@ async function copyAIBridgePrompt(){
   const prompt=`你在帮我维护「Personal AI Dev Center」项目管理面板。请执行以下任务：\n\n`+
 `1. 扫描我指定的本地开发目录（可传入单个项目目录，或一个含多个子项目的大目录）。\n`+
 `2. 识别其中每个独立的开发项目：读取 README / package.json / requirements.txt / pyproject.toml 等，提取项目名、简介、技术栈、启动方式（EXE/BAT）。\n`+
-`3. 把这些项目整理成 JSON，调用面板接口批量登记：\n\n`+
-`   POST http://127.0.0.1:8765/api/ai/ingest-projects\n`+
+`3. 把这些项目整理成 JSON，调用面板「预检」接口（只判断、不写入）：\n\n`+
+`   POST http://127.0.0.1:8765/api/ai/check-projects\n`+
 `   Header: X-AI-Token: ${b.token}\n`+
 `   Body: {"projects":[{"name":"项目名","local_path":"完整路径","desc":"简介","tech_stack":["技术"],"launch_exe":"可选","launch_bat":"可选"}]}\n\n`+
-`4. 接口按 local_path 幂等匹配：已存在就更新、不存在就新建，重复执行不会产生重复项目。\n`+
-`   面板只接受白名单目录内的项目（当前白名单：${roots}），且只写不删。\n\n`+
-`现在请开始：扫描我告诉你的目录，识别项目并登记。完成后告诉我新建/更新/跳过了几个。`;
+`4. 接口会返回每个项目的判断（新项目 / 已接入 / 服务器本地副本 / 白名单外）并生成预检草案。`+
+`   **不要直接调用 ingest-projects 写入** —— 请告诉我结果，我会打开面板在「Agent 中心 → 接入预检」里勾选确认，`+
+`   点「确认写入」后才真正生效。\n`+
+`   面板只接受白名单目录内的项目（当前白名单：${roots}），且只写不删；每次写入前自动备份配置。\n\n`+
+`现在请开始：扫描我告诉你的目录、识别项目并调用预检接口。完成后把判断结果列给我，不要自行写入。`;
   try{
     await navigator.clipboard.writeText(prompt);
     showToast('接入话术已复制，发给你的 AI 即可','check-circle');
@@ -2722,6 +2866,8 @@ function viewAgents(){
 
   return `
   ${aiBridgeCardHTML()}
+  ${aiPendingCardHTML()}
+  ${backupCardHTML()}
   <div class="agents-toolbar">
     <button class="btn btn-primary btn-sm" onclick="openAgentEditor()">${icon('plus')} 新建 Agent</button>
     <span class="agents-hint">每个 Agent 单独填写使用的大模型；同厂商 + 同模型 + 同 Key 会被标记为「撞车」</span>
@@ -5561,6 +5707,11 @@ async function fetchConfig() {
       token: config.ai_bridge.token || '',
       allowed_roots: config.ai_bridge.allowed_roots || []
     };
+    // 预检草案与备份列表：面板侧数据，失败不影响主流程
+    fetch(API_BASE+'/api/ai/pending').then(r=>r.ok?r.json():null).then(d=>{
+      if(d){state.aiPending={exists:!!d.exists,created_at:d.created_at||'',items:d.items||[]};}
+    }).catch(()=>{});
+    loadBackups();
     render();
   } catch(e) {
     // API 不可用，使用硬编码数据
