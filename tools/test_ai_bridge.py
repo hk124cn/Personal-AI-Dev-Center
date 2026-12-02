@@ -35,6 +35,9 @@ def test_ai_bridge():
 
     orig_path = A.CONFIG_PATH
     A.CONFIG_PATH = __import__("pathlib").Path(tmp)
+    # 本用例验证「远程模式需要令牌」：强制走远程分支（本地模式免令牌属另一组用例）
+    orig_local = A._ai_local_mode
+    A._ai_local_mode = lambda: False
     tc = TestClient(A.app)
     H = {"X-AI-Token": "test-ai-token"}
     try:
@@ -118,6 +121,7 @@ def test_ai_bridge():
               tc.get("/api/config/full", headers={"X-DevCenter-Token": "test-ai-token"}).status_code in (200, 401))
     finally:
         A.CONFIG_PATH = orig_path
+        A._ai_local_mode = orig_local
         if os.path.exists(tmp):
             os.remove(tmp)
 

@@ -56,6 +56,9 @@ def main():
     })
     orig = A.CONFIG_PATH
     A.CONFIG_PATH = Path(tmp)
+    # 本用例验证令牌与勾选逻辑：强制远程模式，避免本地免令牌把 401 断言打破
+    orig_local = A._ai_local_mode
+    A._ai_local_mode = lambda: False
     tc = TestClient(A.app)
     HAI = {"X-AI-Token": "tk"}
     try:
@@ -154,6 +157,7 @@ def main():
         check("备份保留不超过 10", before_restore_count <= 10, str(before_restore_count))
     finally:
         A.CONFIG_PATH = orig
+        A._ai_local_mode = orig_local
 
     # ---- 静态断言 ----
     src = io.open(os.path.join(ROOT, "backend", "app.py"), encoding="utf-8").read()

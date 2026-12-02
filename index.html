@@ -934,7 +934,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.35';
+const APP_VERSION = '1.4.36';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -2625,29 +2625,41 @@ function agentCollisions(){
 /* ==================== AI 接入（外部 AI 自动登记项目） ==================== */
 function aiBridgeCardHTML(){
   const b=state.aiBridge||{enabled:false,token:'',allowed_roots:[]};
+  const ra=state.remoteAccess||{};
+  const remote=!!ra.enabled;                    // 本地直连无需令牌；远程才需要
   const roots=(b.allowed_roots||[]).join('\n');
-  return `<div class="panel ai-bridge-panel"><div class="panel-head"><h3>${icon('bot')} AI 接入 · 让外部 AI 自动登记项目</h3></div>
-  <div class="panel-body">
-    <p style="font-size:12px;color:var(--text-secondary);line-height:1.7;margin:0 0 12px">
-      开启后，你用的任何 AI（Claude / Cursor / WorkBuddy…）都能扫描本地目录、把开发项目自动登记进面板。
-      面板不需要知道你用的是哪个 AI —— 只要把下面这段「接入话术」复制给它即可。
-    </p>
-    <div class="form-grid">
-      <div class="form-field">
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-          <input type="checkbox" name="aib_enabled" ${b.enabled?'checked':''} style="accent-color:var(--accent)"> 启用 AI 接入
-        </label>
-        <span style="font-size:11px;color:var(--text-tertiary)">独立令牌，与手机访问令牌互不影响</span>
-      </div>
-      <div class="form-field"><label>可扫描目录白名单（每行一个绝对路径，留空=不限制）</label>
-        <textarea name="aib_roots" class="form-input" rows="3" placeholder="D:\\app&#10;D:\\yun_9527">${escapeHtml(roots)}</textarea>
-      </div>
-    </div>
+  const modeTip=remote
+    ? '当前已开启远程访问（手机/Tailscale）：AI 写入需要独立令牌，与手机令牌互不影响。'
+    : '当前为本地直连：AI 写入无需令牌、无需 API Key、无需启用开关 —— 复制话术即可用。';
+  // 本地模式不渲染令牌/启用开关，省得用户去翻一个根本用不上的东西
+  const authFields=remote?`
+    <div class="form-field">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+        <input type="checkbox" name="aib_enabled" ${b.enabled?'checked':''} style="accent-color:var(--accent)"> 启用 AI 接入
+      </label>
+      <span style="font-size:11px;color:var(--text-tertiary)">远程访问下必须开启并设置令牌</span>
+    </div>`:'';
+  const tokenRow=remote?`
     <div style="display:flex;gap:8px;margin:12px 0;flex-wrap:wrap">
       <input class="form-input" name="aib_token" value="${escapeHtml(b.token||'')}" placeholder="AI 接入令牌" style="flex:1;min-width:180px;font-size:12px" autocomplete="off">
       <button class="btn btn-sm" onclick="genAIBridgeToken()" title="生成随机令牌">${icon('wand-2')} 生成</button>
       <button class="btn btn-sm btn-primary" onclick="saveAIBridge()">${icon('save')} 保存</button>
+    </div>`:'';
+  return `<div class="panel ai-bridge-panel"><div class="panel-head"><h3>${icon('bot')} AI 接入 · 让外部 AI 自动登记项目</h3></div>
+  <div class="panel-body">
+    <p style="font-size:12px;color:var(--text-secondary);line-height:1.7;margin:0 0 12px">
+      你用的任何 AI（Claude / Cursor / WorkBuddy…）都能扫描本地目录、把开发项目自动登记进面板。
+      面板不需要知道你用的是哪个 AI —— 只要把下面这段「接入话术」复制给它即可。
+    </p>
+    <p style="font-size:11px;color:var(--text-tertiary);line-height:1.6;margin:0 0 12px">${modeTip}</p>
+    <div class="form-grid">
+      ${authFields}
+      <div class="form-field"><label>可扫描目录白名单（每行一个绝对路径，留空=不限制）</label>
+        <textarea name="aib_roots" class="form-input" rows="3" placeholder="D:\\app&#10;D:\\yun_9527">${escapeHtml(roots)}</textarea>
+        <button class="btn btn-sm" style="margin-top:8px" onclick="saveAIBridge()">${icon('save')} 保存白名单</button>
+      </div>
     </div>
+    ${tokenRow}
     <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
         <strong style="font-size:13px">${icon('clipboard')} 统一接入话术</strong>
@@ -2792,31 +2804,39 @@ async function saveAIBridge(){
   const en=document.querySelector('[name="aib_enabled"]');
   const tk=document.querySelector('[name="aib_token"]');
   const rt=document.querySelector('[name="aib_roots"]');
-  if(!en||!tk||!rt) return;
+  if(!rt) return;
+  const old=state.aiBridge||{};
   const roots=rt.value.split('\n').map(s=>s.trim()).filter(Boolean);
+  // 本地模式没有 enabled/token 输入框：保留旧值，别把配置清掉
+  const enabled=en?en.checked:!!old.enabled;
+  const token=tk?tk.value.trim():(old.token||'');
   try{
     const headers={'Content-Type':'application/json'};
-    const old=(state.aiBridge||{}).token;
-    if(old) headers['X-AI-Token']=old;  // 改配置要带旧令牌
+    if(old.token) headers['X-AI-Token']=old.token;  // 改配置要带旧令牌
     const res=await fetch(API_BASE+'/api/ai/config',{method:'PUT',headers:headers,
-      body:JSON.stringify({enabled:en.checked,token:tk.value.trim(),allowed_roots:roots})});
+      body:JSON.stringify({enabled:enabled,token:token,allowed_roots:roots})});
     const d=await res.json();
     if(!res.ok){showToast(d.detail||'保存失败','alert-circle');return;}
-    state.aiBridge={enabled:d.enabled,token:tk.value.trim(),allowed_roots:roots};
+    state.aiBridge={enabled:d.enabled,token:token,allowed_roots:roots};
     showToast('AI 接入配置已保存','check-circle');
     render(); if(window.lucide) lucide.createIcons();
   }catch(e){showToast('保存失败: '+e.message,'alert-circle');}
 }
 async function copyAIBridgePrompt(){
   const b=state.aiBridge||{};
-  if(!b.enabled||!b.token){showToast('请先启用并保存 AI 接入配置','alert-circle');return;}
+  const ra=state.remoteAccess||{};
+  const remote=!!ra.enabled;                       // 开了手机/远程访问才需要令牌
+  const localMode=!remote;
+  if(remote&&!b.token){showToast('远程访问下使用 AI 接入需先设置令牌','alert-circle');return;}
   const roots=(b.allowed_roots||[]).length?b.allowed_roots.join('、'):'任意本地目录';
+  const addr=(location.protocol==='http:'||location.protocol==='https:')?location.origin:'http://127.0.0.1:8765';
+  const authLine=remote?`   Header: X-AI-Token: ${b.token}\n`:'   （本地直连，无需令牌 / API Key，也不用配置任何东西）\n';
   const prompt=`你在帮我维护「Personal AI Dev Center」项目管理面板。请执行以下任务：\n\n`+
 `1. 扫描我指定的本地开发目录（可传入单个项目目录，或一个含多个子项目的大目录）。\n`+
 `2. 识别其中每个独立的开发项目：读取 README / package.json / requirements.txt / pyproject.toml 等，提取项目名、简介、技术栈、启动方式（EXE/BAT）。\n`+
 `3. 把这些项目整理成 JSON，调用面板「预检」接口（只判断、不写入）：\n\n`+
-`   POST http://127.0.0.1:8765/api/ai/check-projects\n`+
-`   Header: X-AI-Token: ${b.token}\n`+
+`   POST ${addr}/api/ai/check-projects\n`+
+authLine+
 `   Body: {"projects":[{"name":"项目名","local_path":"完整路径","desc":"简介","tech_stack":["技术"],"launch_exe":"可选","launch_bat":"可选"}]}\n\n`+
 `4. 接口会返回每个项目的判断（新项目 / 已接入 / 服务器本地副本 / 白名单外）并生成预检草案。`+
 `   **不要直接调用 ingest-projects 写入** —— 请告诉我结果，我会打开面板在「Agent 中心 → 接入预检」里勾选确认，`+
@@ -2825,7 +2845,7 @@ async function copyAIBridgePrompt(){
 `现在请开始：扫描我告诉你的目录、识别项目并调用预检接口。完成后把判断结果列给我，不要自行写入。`;
   try{
     await navigator.clipboard.writeText(prompt);
-    showToast('接入话术已复制，发给你的 AI 即可','check-circle');
+    showToast(localMode?'话术已复制（本地直连无需令牌）':'话术已复制（含远程令牌）','check-circle');
   }catch(e){showToast('复制失败，请检查浏览器权限','alert-circle');}
 }
 

@@ -462,8 +462,18 @@ def _ai_bridge_cfg() -> dict:
     }
 
 
+def _ai_local_mode() -> bool:
+    """纯本地模式：面板只绑 127.0.0.1（remote_access 未启用/无令牌）。
+    此时 AI 扫盘写接口免令牌 —— 桌面端用户没有"令牌"这个概念，更不该让他去翻。
+    只有开了远程访问（手机/Tailscale），AI 令牌才有意义：细粒度隔离 AI 写入权。"""
+    _refresh_remote_state()
+    return not bool(_REMOTE_STATE.get("token"))
+
+
 def _ai_token_ok(request) -> bool:
-    """AI 令牌校验：header X-AI-Token 或 query ?ai_token=。未启用/无令牌时一律拒绝。"""
+    """AI 令牌校验：本地直接放行；远程才校验 header X-AI-Token / query ?ai_token=。"""
+    if _ai_local_mode():
+        return True
     b = _ai_bridge_cfg()
     if not b["enabled"] or not b["token"]:
         return False
@@ -502,7 +512,8 @@ async def _ai_bridge_guard(request, call_next):
     is_ai_write = path.startswith("/api/ai/") and path not in _panel_ai_paths
     if is_ai_write and not _ai_token_ok(request):
         from fastapi.responses import JSONResponse
-        return JSONResponse({"detail": "需要 AI 接入令牌（X-AI-Token）或 AI 接入未启用"},
+        return JSONResponse({"detail": "远程访问下 AI 写入需要令牌：在面板 Agent 中心 → AI 接入卡复制令牌，"
+                                       "以 X-AI-Token 头或 ?ai_token= 传入（纯本地使用无需令牌）"},
                             status_code=401)
     return await call_next(request)
 
