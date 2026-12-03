@@ -51,7 +51,8 @@ def test_runtime():
     # 只测纯渲染 + 话术拼装（不含 DOM/fetch 的分支用 stub 顶住）
     prelude = """
 const icon=(n)=>'<i data-lucide="'+n+'"></i>', escapeHtml=(s)=>String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
-let state={aiBridge:{enabled:true,token:'abc123',allowed_roots:['D:\\\\app','D:\\\\yun']}};
+// v1.4.36：开关/令牌只有远程访问模式才渲染，这里显式开启以保留原断言语义
+let state={aiBridge:{enabled:true,token:'abc123',allowed_roots:['D:\\\\app','D:\\\\yun']},remoteAccess:{enabled:true}};
 let copied='', toast='';
 const showToast=(m)=>{toast=m;};
 const API_BASE='http://127.0.0.1:8765';
