@@ -4,7 +4,7 @@
 
 > A local multi-server / multi-project management panel — one console to rule all your development resources: servers, remote projects, AI agents, knowledge base, and personal assets.
 
-![Version](https://img.shields.io/badge/version-1.4.17-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![Stack](https://img.shields.io/badge/Electron%20%2B%20FastAPI%20%2B%20SPA-green)
+![Version](https://img.shields.io/badge/version-1.4.36-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![Stack](https://img.shields.io/badge/Electron%20%2B%20FastAPI%20%2B%20SPA-green)
 
 ## Introduction
 
@@ -38,7 +38,23 @@ Personal AI Dev Center is a local desktop console that brings everything under o
 - **Knowledge base**: categorized Markdown notes + editor (live preview) + full-text search + JSON export/import
 - **Personal assets**: SIM cards / credit cards (incl. prepaid balance) / email accounts / memberships; overview totals; clickable registration sites; **cross-asset foreign-key linking** (email/credit card/membership ↔ phone ↔ email, two-way sync, dropdowns auto-update, dangling references auto-cleared); click a row to see a detail card first, edit from there
 - **Domain management**: domain / asset ledger
-- **LLM analysis**: AI-generated issues/todos/architecture/summary from project docs during sync
+- **LLM analysis**: AI-generated issues/todos/architecture/summary from project docs during sync; hard timeout + md-fingerprint incremental skip + 429 backoff, multiple OpenAI-compatible configs
+- **Host monitoring**: SSH connection pool + single-command batched sampling, ring/list views, multi-series history charts, `top`-consistent CPU metric (iowait/steal broken out); SSH shortcut on detail cards
+- **Remote cron**: read/write server crontabs with backup → validate → write → read-back → rollback guards
+- **Scheduled sync**: weekly/monthly rules with progress overlay and result tracking
+- **VPS benchmarking**: quick / standard / full profiles, weighted scoring engine, client-side speed test (your real latency to the VPS)
+- **Mobile access (Tailscale)**: responsive layout + PWA with a dedicated access token; see `docs/mobile-access.md`
+- **AI Bridge (v1.4.34+)**: let your own AI (Claude / Cursor / WorkBuddy…) scan local folders, preview then confirm, and batch-register projects. **No token / API Key needed for local desktop use** — see `docs/ai-bridge.md`
+- **Config backup & restore**: automatic snapshots before every write (last 10 kept), diff preview and one-click restore
+- **Local projects**: independent of server projects, with local folder and EXE/BAT launch paths; UI state (current page, collapsed groups) persists across restarts
+
+## For AI collaborators
+
+If you are picking up this project with Claude Code / WorkBuddy / Codex:
+**the single source of truth is [`AGENTS.md`](./AGENTS.md)** (`CLAUDE.md` just points to it).
+Before editing, read §1 (iron rules), §7 (frontend conventions), §9.5 (security boundary), and §11 (current state).
+After changes: sync the version in both `package.json` and `index.html`, run `tools/run_checks.py`, then use `tools/swap_dist.py` to swap builds.
+**Commit locally by default — do not push to GitHub without explicit instruction.**
 
 ## Architecture
 

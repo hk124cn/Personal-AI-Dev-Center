@@ -15,8 +15,12 @@
 - 通过 **Paramiko SSH**（tar-over-SSH）在远端服务器上同步项目文件、读写计划任务、跑实时监控。
 - 可选接入 LLM（商汤 SenseNova，OpenAI 兼容接口）做项目分析。
 
-能力模块：服务器/项目管理 · 项目文件下载与上传 · 实时主机监控 · 计划任务(Cron)管理 ·
-知识库 · Agent 配置管理（防撞车） · 个人资产（SIM/信用卡/邮箱/会员） · 定时同步调度。
+能力模块：服务器/项目管理（含**本地项目**）· 项目文件下载与上传 · 实时主机监控 ·
+计划任务(Cron)管理 · 知识库 · Agent 配置管理（防撞车） · 个人资产（SIM/信用卡/邮箱/会员） ·
+定时同步调度 · VPS 跑分/采购评估 · 手机访问（Tailscale） · **AI 接入（外部 AI 自动登记项目）** ·
+配置备份与恢复。
+
+当前版本：**1.4.36**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
 
 ---
 
@@ -106,18 +110,24 @@ python backend/test_cron_manager.py      # cron 后端单测
 
 ### 工具 `tools/`
 
-- `run_checks.py` —— **统一回归入口**（改完代码先跑它，见 §8）。
-- `verify_build.py` —— 打包产物校验。
-- `gen_syncbar_variants.py` / `gen_mon_variants.py` —— 生成截图变体页。
-- `shot_variants.py` —— 用系统 Chrome 无头给变体页批量截图。
-- `test_syncbar.mjs` —— 前端同步状态条分支自测（从 `index.html` 抽真实函数执行）。
-- `test_r8_r9.py` / `test_security_robustness.py` —— R6–R10 安全加固的集成测试。
-- `test_asset_modal.py` —— 弹窗草稿回归（Chrome 无头）：复现「后台重绘把资产表单换成『新增项目』、
-  输入全丢」的 bug。带 `--source` 可拿旧稿验证测试本身能失败。
+- `run_checks.py` —— **统一回归入口**（改完代码先跑它，见 §8）。当前 29 项。
+- `verify_build.py` —— 打包产物完整校验（真启动后端 exe 探 `/openapi.json`，当前 63 条路由）。
+- `swap_dist.py` —— **换包一条龙**（守卫 8765+进程名 → 改名 `dist`→`dist_prev_<旧版>`、
+  `dist_new`→`dist` → 清旧包 → 自动调 `verify_build.py` 完整模式）。
+  ⚠️ 沙箱里它**会"执行两次"**：可见那次常报「找不到 dist_new」，其实前一次已换好 ——
+  遇到这个报错**不要重跑**，独立核对 `dist` 版本号 + 关键字 + 后端 MD5 即可。
+- `gen_syncbar_variants.py` / `gen_mon_variants.py` / `shot_variants.py` —— 变体页 + 系统 Chrome 无头截图。
+- `test_syncbar.mjs` / `test_syncmerge.mjs` / `test_dash_ssh.mjs` —— 从 `index.html` 抽真实函数执行的前端自测。
+- `test_r8_r9.py` / `test_security_robustness.py` —— R6–R10 安全加固集成测试。
+- `test_asset_modal.py` —— 弹窗草稿回归（Chrome 无头），带 `--source` 可拿旧稿验证测试本身能失败。
 - `test_cron_realmachine.py` —— 真机 cron 全链路（用 `/tmp` 探针，不碰真实 crontab）。
+- `test_llm_speedup.py` / `test_llm_fallback.py` / `probe_sync_timing.py` / `estimate_llm_tokens.py` —— LLM 提速/降级/计时/token 估算。
+- `test_local_project.py` / `test_mobile_access.py` / `test_monitor_pool.py` —— 本地项目字段 / 手机访问 / 监控优化。
+- `test_ai_bridge.py` / `test_ai_bridge_ui.py` / `test_ai_bridge_confirm.py` /
+  `test_ai_confirm_ui.py` / `test_ai_local_notoken.py` —— AI 接入全链路（令牌、幂等、预检勾选、备份、本地免令牌）。
+- `test_bench_score.py` / `test_bench_browser.py` / `test_bench_trend.py` / `local_speedtest.py` —— 跑分模块。
 - `recreate_repo.py` —— GitHub 删库重建（清未引用对象，需 `GH_TOKEN` + `--confirm-delete`）。
-- `count_md.py` —— 统计某目录下的 Markdown 文件（跟本应用本身无关的通用小工具）。
-- `screenshot_syncbar.js` —— 早期的 Electron 截图方案，本机跑不通，留作备用。
+- `clean_issue_features.py` / `count_md.py` —— 历史数据清洗 / Markdown 计数。
 
 ### 其他
 
@@ -162,14 +172,24 @@ npm run build        # → dist/Personal-AI-Dev-Center.exe  (portable, 约 381MB
 
 ### 5.4 换新包的标准姿势（**不要直接删 dist**）
 
-```
-① mv dist dist_prev_<旧版本号>     # 改名保底
-② mv dist_new dist                 # 同盘改名，秒完成，别去复制 381MB
-③ python tools/verify_build.py     # 完整校验（会真启动后端 exe 探 /openapi.json）
-④ 用户确认新版能正常启动后，才删 dist_prev_*
+**直接用一条龙**（v1.4.24 起推荐）：
+
+```bash
+python tools/swap_dist.py --yes --keep 1 \
+  --html-needle <本轮前端关键字> --exe-needle <本轮后端关键字>
 ```
 
-`dist_prev_*/` 已加进 `.gitignore`（便携版单个约 381MB，别误提交）。
+⚠️ 两个必记的坑：
+1. **"执行两次"假象**：沙箱里这个脚本常被跑两遍，可见那次报「找不到 dist_new / 旧包已是新版本号」——
+   实际前一遍已换好。**不要重跑**，独立核对 `dist/win-unpacked/resources/index.html` 的
+   `APP_VERSION`、新代码关键字、后端 exe MD5 与 `backend/dist/` 一致即可。
+2. **pass needle 别带前导 `/`**：Git Bash 会把 `--exe-needle /api/ai/xxx` 改写成
+   `C:/…/PortableGit/api/ai/xxx` 导致假 FAIL。用 `api/ai/xxx`（无前导斜杠）。
+
+换包前若 app 正在跑：用 `CloseMainWindow()` **优雅关窗**（按 PID，只关有主窗口的那个），
+确认 8765 释放后再换；**绝不按镜像名 taskkill**（见 §6）。
+
+`dist_prev_*/` 已加进 `.gitignore`，`swap_dist.py` 默认留 1 份兜底。
 
 ---
 
@@ -273,9 +293,15 @@ Chrome 无头参数（`shot_variants.py` 已内置）：
 python tools/run_checks.py
 ```
 
-依次跑：`index.html` 结构与内联 JS 语法 → `backend/*.py` 语法 → 保密自查（config.json 未被跟踪、
-`.gitignore` 覆盖关键项）→ `test_syncbar.mjs` → `test_r8_r9.py` → `test_security_robustness.py`，
+依次跑（当前 **29 项**）：静态检查（`index.html` 结构/内联 JS 语法、`backend/*.py` 语法、
+保密自查、版本号一致）→ `test_syncbar.mjs` / `test_syncmerge.mjs` / `test_dash_ssh.mjs` →
+LLM 提速/降级/跑分/趋势 → 安全 R8/R9 + R6/R7/R10 → 弹窗草稿 → 本地项目 → 手机访问 →
+监控连接池 → AI 接入全套（后端、UI、预检勾选、备份恢复、本地免令牌）。
 最后汇总通过数。**改完代码先跑它，再谈打包。**
+
+> 全量里 `test_bench_browser.py` 会启无头 Chrome，偶发超时（多为前一次被强杀留下的孤儿 Chrome）。
+> 遇到时**按 PID 确认 `*headless*` 再清**，别按镜像名杀 —— 用户自己的 Chrome 也在跑。
+> 单独重跑该项确认即可，不必因此否定本次改动。
 
 > 其中「`</style>` 之后没有裸 CSS 泄漏」这条是专门盯 §7 那个历史事故的：
 > 把 `</style>` 之后的 `<script>` 内容剔掉后，若还残留 `.类名{ 声明 }` 形状的文本即判失败。
@@ -296,16 +322,39 @@ python tools/run_checks.py
 
 | 内容 | 位置 |
 |---|---|
-| 服务器 / 项目 / Agent / 资产 / LLM 配置 | `config.json`（运行时为 `%APPDATA%/Personal AI Dev Center/config.json`） |
+| 服务器 / 项目 / Agent / 资产 / LLM 配置 / AI 接入配置 / 手机访问配置 | `config.json`（运行时为 `%APPDATA%/Personal AI Dev Center/config.json`） |
 | 同步结果 | `backend/data/latest.json`（运行时在 APPDATA 下） |
 | 知识库 | `%APPDATA%/Personal AI Dev Center/knowledge/<分类>/<id>.md` |
-| 前端偏好（主题、状态条形态等） | 浏览器 localStorage |
+| AI 预检草案 | `%APPDATA%/Personal AI Dev Center/ai_pending.json`（check 生成、commit 后删除） |
+| 配置备份 | `%APPDATA%/Personal AI Dev Center/backups/config_YYYYMMDD_HHMMSS_微秒.json`（保留 10 份） |
+| 前端偏好（主题、当前页面、分组折叠等） | 浏览器 localStorage |
 | AI 协作者的项目记忆 | `.workbuddy/memory/`（**在版本控制里，见 §1**） |
 
-**同步是手动触发的**（`/api/sync`、`/api/sync/{id}`、CLI），没有自动调度。
-定时同步走 `scheduler.py`，由前端「定时同步」页管理。
+**项目文件同步是手动触发的**（`/api/sync`、`/api/sync/{id}`、CLI）。
+「定时同步」走 `scheduler.py`，由前端「定时同步」页管理，只对远端一级 `*.md` 做
+解析 + LLM 分析写 `latest.json`，**不下载文件、不进子目录**。
+文件下载必须走 `POST /api/sync-download/{id}`（可 `all=true` 全量、SSE 进度、可取消）。
 
 ---
+
+## 9.5 三把"钥匙"与安全边界（别混用）
+
+| 凭证 | 字段 | 方向 | 用途 |
+|---|---|---|---|
+| 云端大模型 API Key | `llm_configs[].api_key` | **面板 → 商汤/OpenAI** | 面板花钱调 AI 做项目分析 |
+| AI 接入令牌 | `ai_bridge.token` | **外部 AI → 面板** | 远程访问下授权 AI 写项目 |
+| 手机访问令牌 | `remote_access.token` | **手机 → 面板全部 `/api/*`** | Tailscale/局域网访问门禁 |
+
+**方向相反，绝不能互换**：把大模型 API Key 塞进 AI 接入话术 = 把花钱凭证交出去，
+而且面板无法用它验证来访者。**本地桌面端三者都不需要** —— 面板只绑 127.0.0.1，
+AI 直接调 `/api/ai/check-projects` 即可（v1.4.36 起免令牌、免启用开关）。
+
+AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai_local_mode`）：
+- 本地（无手机令牌）→ 放行
+- 远程 → 必须有 `X-AI-Token` 且 `ai_bridge.enabled`；配置接口 `/api/ai/config`、
+  草案 `/api/ai/pending`、确认 `/api/ai/commit` 走面板自己的令牌，不锁 AI 令牌
+
+⚠️ **不要把 8765 直接端口转发到公网** —— 令牌挡不住暴力枚举以外的一切，Tailscale 才安全。
 
 ## 10. 版本号纪律
 
@@ -325,7 +374,7 @@ python tools/run_checks.py
 
 ## 11. 当前状态速览
 
-- 版本：**1.4.26**
+- 版本：**1.4.36**（`package.json` 与 `index.html` 的 `APP_VERSION` 必须一致）
 - 安全加固 R1–R10 **全部完成**（后端绑 127.0.0.1、流式上传、命令注入防护、
   取消机制、PyInstaller 内置后端、原子写配置、知识库 XSS 消毒、子进程树清理…），
   详见 `docs/system-review.md`。
@@ -361,6 +410,35 @@ python tools/run_checks.py
   侧边栏「跑分评估」对比视图。④ `tools/local_speedtest.py` **本地侧**测速
   （你 → VPS 的真实延迟，带代理/TUN 检测）。
   ⚠️ **服务器侧延迟 ≠ 用户侧延迟**，采购决策要看后者。
+- v1.4.27–1.4.28：**主机监控**增强（历史曲线、多曲线 CPU/内存/磁盘）、**远程 Cron 读写**
+  (`backend/cron_manager.py`，备份→校验→回写→读回验证→失败回滚)、**定时同步调度**。
+- v1.4.29：**本地项目字段独立化** —— 隐藏远程路径/网页链接，显示本地文件夹 / EXE 启动路径 /
+  BAT 启动路径；**界面状态持久化**（当前页面、服务器分组折叠）存 localStorage。
+- v1.4.30：**手机访问第一阶段** —— 响应式抽屉导航、PWA manifest、Tailscale 方案、
+  `remote_access` 独立令牌层（绑 0.0.0.0 + 全局 `/api/*` 校验）、下载浮窗 EMA 速率、
+  目录选择框从当前路径打开。详见 `docs/mobile-access.md`。
+- v1.4.31：**监控提速** —— SSH 连接池（per-server 长连接复用 + 失效重建）、
+  10 次串行 exec 合并为单命令 marker 分段、`/api/monitor-all` 并行接口、仪表盘单请求刷新。
+- v1.4.32：仪表盘监控卡（环形/列表两种视图）加 **SSH 快捷按钮**（阻止冒泡）。
+- v1.4.33：**修正 CPU 采集口径** —— `/proc/stat` 取 `parts[1:9]`，iowait/steal 单列且
+  不计入 CPU 忙碌（`cpu_percent = 100 - idle - iowait - steal`），新增
+  `iowait_percent` / `steal_percent` 在详情弹窗展示。
+- v1.4.34：**AI Bridge** —— 外部 AI 扫本地目录自动登记项目。独立 `ai_bridge` 令牌、
+  `POST /api/ai/ingest-projects` 按 `id`/`local_path` 幂等 upsert、只写不删、目录白名单、
+  来源标记 `agent="ai"`。方向是**外部 AI 调面板**（不是面板调 AI），不绑厂商、不要 API Key。
+  附 Skill：`skills/devcenter-project-sync/SKILL.md`（仓库 + 用户级副本）。
+- v1.4.35：**预检勾选确认 + 配置备份恢复** —— `POST /api/ai/check-projects`（dry-run，
+  四类判断 `new`/`already`/`server_copy`/`out_of_whitelist`）落草案 `ai_pending.json`；
+  面板「Agent 中心 → 接入预检」勾选后 `POST /api/ai/commit` 才写入。
+  **服务器副本**（已接入服务器、只是下载到本地开发）判为 `server_copy`，只补空的本地字段、
+  打 `ai_local_copy_at`，**不改 agent/server/remote_path、不新建重复项**。
+  每次写入前自动备份 `config.json`（保留 10 份），提供列表/差异预览/恢复（恢复前再备一次）。
+- v1.4.36：**本地直连免令牌** —— `_ai_local_mode()` 读 `_REMOTE_STATE["token"]`，
+  空（面板只绑 127.0.0.1）时 AI 写接口直接放行；只有开了手机/Tailscale 远程访问才要
+  `X-AI-Token`。本地 AI 接入卡**不渲染令牌框和启用开关**，话术不含令牌/API Key，
+  地址跟随 `location.origin`。详见 `docs/ai-bridge.md`。
 - 参考数据：15 个项目全量重算一次约 12.7 万 input + 3 万 output token（`$0.15/$0.6`
   档位约 ¥0.27），工具 `tools/estimate_llm_tokens.py`。
+- 未做（用户未要求）：文件管理 Web SFTP、Web SSH 终端、阈值告警、手机访问第二阶段。
+  GitHub push / Release 需用户明确指令（默认只本地 commit）。
 - 待办与历史：见 `.workbuddy/memory/` 下的日记与 `MEMORY.md`。

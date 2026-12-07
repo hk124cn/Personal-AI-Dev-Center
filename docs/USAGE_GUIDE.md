@@ -1,5 +1,10 @@
 # Dev Center 使用指南
 
+> ⚠️ 本文写于 v1.4.12 时代，仅作历史参考。当前版本（v1.4.36）的准确入口：
+> [QUICK_START.md](QUICK_START.md)（上手）、[AI Bridge](ai-bridge.md)（外部 AI 登记项目）、
+> [手机访问](mobile-access.md)、[`AGENTS.md`](../AGENTS.md)（权威上下文 + 逐版变更）。
+> 端口是 **8765**，不是旧文档里的 8080。
+
 ## 快速开始
 
 ### 1. 基础同步（不使用 LLM）

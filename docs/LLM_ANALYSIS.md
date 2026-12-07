@@ -1,5 +1,10 @@
 # LLM 智能分析功能
 
+> ⚠️ 本文写于 v1.4.12 时代，配置项名称与 UI 入口已变。当前版本（v1.4.36）：
+> 端口 **8765**、设置里是**多套 `llm_configs` + provider 预设下拉**、
+> 有硬超时 / md 指纹增量跳过（`llm_status='reused'`）/ 429 退避 / 失败熔断。
+> 最新说明见 [QUICK_START.md](QUICK_START.md) 与 [`AGENTS.md`](../AGENTS.md) §11。
+
 ## 概述
 
 Dev Center 现在支持使用大语言模型（LLM）对项目 MD 文档进行智能语义分析，自动提取：

@@ -4,7 +4,7 @@
 
 > 本地「多服务器 / 多项目管理面板」——一台面板掌控你的全部开发资源：服务器、远程项目、AI Agent、知识库与个人资产。
 
-![版本](https://img.shields.io/badge/version-1.4.17-blue) ![平台](https://img.shields.io/badge/platform-Windows-lightgrey) ![技术栈](https://img.shields.io/badge/Electron%20%2B%20FastAPI%20%2B%20SPA-green)
+![版本](https://img.shields.io/badge/version-1.4.36-blue) ![平台](https://img.shields.io/badge/platform-Windows-lightgrey) ![技术栈](https://img.shields.io/badge/Electron%20%2B%20FastAPI%20%2B%20SPA-green)
 
 ## 简介
 
@@ -38,7 +38,20 @@ Personal AI Dev Center 是一个运行在本地的个人开发控制台。它把
 - **知识库**：分类 Markdown 笔记 + 编辑器（左写右预览）+ 全文搜索 + 导出/导入备份
 - **个人资产**：SIM 卡 / 信用卡（含预付卡余额）/ 邮箱 / 会员订阅台账；总额一览统计卡；注册网站可点击打开；**跨资产主键-外键关联**（邮箱/信用卡/会员 ↔ 手机号 ↔ 邮箱，双向同步、增删自动更新选项、删除自动清理引用）；点击先出详情卡片再进编辑
 - **域名管理**：域名 / 资产台账
-- **LLM 智能分析**：同步时对项目文档做 AI 分析（issues/todos/架构/总结）
+- **LLM 智能分析**：同步时对项目文档做 AI 分析（issues/todos/架构/总结）；
+  硬超时 + md 指纹增量跳过 + 429 退避，支持 OpenAI 兼容多套配置切换
+- **实时主机监控**：SSH 连接池 + 单命令合并采集，环形/列表两种视图，多曲线历史图，
+  CPU 口径与 `top` 一致（iowait/steal 单列）；详情卡有 SSH 快捷按钮
+- **远程计划任务**：读写服务器 crontab，备份→校验→回写→读回验证→失败回滚
+- **定时同步**：按周/月规则自动跑同步，进度浮窗 + 结果追踪
+- **VPS 跑分 / 采购评估**：quick / standard / full 三档采集，评分引擎多维加权，
+  本地侧测速（你 → VPS 的真实延迟）
+- **手机访问（Tailscale）**：响应式布局 + PWA，独立访问令牌，安全边界见 `docs/mobile-access.md`
+- **AI 接入（v1.4.34+）**：让你自己的 AI（Claude / Cursor / WorkBuddy…）扫描本地目录，
+  预检后勾选确认，批量登记项目；**本地直连免令牌/API Key**，详见 `docs/ai-bridge.md`
+- **配置备份与恢复**：写入前自动快照 `config.json`（保留 10 份），差异预览 + 一键恢复
+- **本地项目**：独立于服务器项目，支持本地文件夹、EXE/BAT 启动路径；
+  界面状态（当前页、分组折叠）自动持久化
 
 ## 技术架构
 
@@ -100,6 +113,14 @@ npm run build:setup  # NSIS 安装包
 4. LLM 分析：在「设置」里填 OpenAI 兼容接口（厂商/base_url/api_key/model），支持多套配置切换
 
 **隐私设计**：真实 `config.json`（含 IP / 密钥 / 资产数据）被 `.gitignore` 排除，永远不会入库；仓库内的 `config.example.json` 是一套纯演示模拟数据，截图也全部基于演示数据。
+
+## 给 AI 协作者
+
+如果你是用 Claude Code / WorkBuddy / Codex 接手本项目开发：
+**唯一权威上下文在 [`AGENTS.md`](./AGENTS.md)**（`CLAUDE.md` 只是指向它的短引用）。
+动手前请先读 §1 铁律、§7 前端约定、§9.5 安全边界、§11 当前状态速览。
+改完按 §10 同步两处版本号，跑 `tools/run_checks.py`，再按 §5.4 换包。
+**默认只本地 commit，不主动 push GitHub。**
 
 ## 目录结构
 
