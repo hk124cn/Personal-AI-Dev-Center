@@ -7,6 +7,8 @@
   · quick 档指标没提升到顶层 —— 之前磁盘/网络维度整块算不出来（可信度仅 25%）
   · YABS 空值 JSON（"ram":,）—— 不修就整个解析失败
   · 内存容量项的 IndexError
+  · v1.4.37：CPU 粗测计分 / 有 Geekbench 时只参考 / 粗测维度可信度减半 /
+    延迟取国内组而不是 iperf 的欧美节点 / YABS 空数组 `"x": ]` / 多次跑分按维度合并
 
 用法：python tools/test_bench_score.py
 """
@@ -254,6 +256,136 @@ def test_configurable_thresholds():
     check("自定义阈值生效（更严格 → 分数更低）", s is not None and b is not None and s < b, (b, s))
 
 
+# --------------------------------------------------------------------------
+# 8. v1.4.37：CPU 粗测
+# --------------------------------------------------------------------------
+LIGHT_RAW = {"cpu_model": "X", "cpu_cores": 4, "ram_kib": 4194304,
+             "cpu_light_single_mbps": 30.0, "cpu_light_multi_mbps": 110.0,
+             "cpu_light_threads": 4, "cpu_light_scaling": 3.67}
+
+
+def _items(sc, dim):
+    return {it["key"]: it for it in ((sc.get("dimensions") or {}).get(dim) or {}).get("items") or []}
+
+
+def test_cpu_light():
+    sc = BS.score(BS.extract_metrics(None, extra=dict(LIGHT_RAW)))
+    cpu = (sc.get("dimensions") or {}).get("cpu") or {}
+    it = _items(sc, "cpu")
+    check("粗测：quick 也有 CPU 分了", cpu.get("score") is not None, cpu.get("score"))
+    check("粗测单核 30 MB/s → 70 分（对上 GB6 单核 1500 → 70）",
+          it.get("cpu_light_single_mbps", {}).get("score") == 70.0,
+          it.get("cpu_light_single_mbps", {}).get("score"))
+    check("粗测全核 110 MB/s → 65 分", it.get("cpu_light_multi_mbps", {}).get("score") == 65.0,
+          it.get("cpu_light_multi_mbps", {}).get("score"))
+    check("粗测项标了 provisional", all(x.get("provisional") for k, x in it.items()
+                                       if k.startswith("cpu_light")))
+    check("只有粗测时 CPU 维度标 provisional", cpu.get("provisional") is True)
+    check("全核显示带线程数和倍数", "4 线程" in str(it.get("cpu_light_multi_mbps", {}).get("display")),
+          it.get("cpu_light_multi_mbps", {}).get("display"))
+    # 可信度：CPU 30% 只算一半 → 其余（内存 15%）满额 → 15 + 15 = 30
+    check("粗测维度可信度只算一半", sc.get("confidence") == 30, sc.get("confidence"))
+    check("总结里说明 CPU 是粗测", "粗测" in BS.summarize(sc), BS.summarize(sc)[:80])
+
+    # 同一次里有 Geekbench：粗测只展示、不计分
+    yabs = {"geekbench": [{"version": 6, "single": 1500, "multi": 5000}]}
+    sc2 = BS.score(BS.extract_metrics(yabs, extra=dict(LIGHT_RAW)))
+    it2 = _items(sc2, "cpu")
+    cpu2 = (sc2.get("dimensions") or {}).get("cpu") or {}
+    check("有 Geekbench 时粗测权重为 0",
+          it2.get("cpu_light_single_mbps", {}).get("weight") == 0, it2.get("cpu_light_single_mbps"))
+    check("有 Geekbench 时粗测标 reference", it2.get("cpu_light_single_mbps", {}).get("reference") is True)
+    check("有 Geekbench 时 CPU 维度不是 provisional", not cpu2.get("provisional"))
+    no_light = {k: v for k, v in LIGHT_RAW.items() if not k.startswith("cpu_light")}
+    cpu_gb = BS.score(BS.extract_metrics(yabs, extra=no_light))["dimensions"]["cpu"]
+    check("有 Geekbench 时粗测不影响 CPU 分", cpu2.get("score") == cpu_gb.get("score"),
+          (cpu2.get("score"), cpu_gb.get("score")))
+
+    # 刻度单调
+    for key in ("cpu_light_single_mbps", "cpu_light_multi_mbps"):
+        anc = BS.DEFAULT_THRESHOLDS[key]
+        check("%s 刻度单调递增" % key,
+              all(anc[i][0] < anc[i + 1][0] and anc[i][1] <= anc[i + 1][1] for i in range(len(anc) - 1)))
+
+
+def test_parse_quick_cpu_light():
+    out = "\n".join(["BEGIN_QUICK", "CPU_CORES=4", "CPU_LIGHT_BYTES=18888896",
+                     "CPU_LIGHT_T1=0.64", "CPU_LIGHT_T2=0.60", "CPU_LIGHT_T3=0.62",
+                     "CPU_LIGHT_MULTI_N=4", "CPU_LIGHT_MULTI_T=0.70", "END_QUICK"])
+    raw = B.parse_quick_output(out)["raw"]
+    check("粗测单核取 3 次中位数（0.62 秒）", raw.get("cpu_light_single_mbps") == round(18.888896 / 0.62, 1),
+          raw.get("cpu_light_single_mbps"))
+    check("粗测全核 = N 份总量 / 时间", raw.get("cpu_light_multi_mbps") == round(4 * 18.888896 / 0.70, 1),
+          raw.get("cpu_light_multi_mbps"))
+    check("粗测记下线程数", raw.get("cpu_light_threads") == 4, raw.get("cpu_light_threads"))
+    raw2 = B.parse_quick_output("BEGIN_QUICK\nCPU_LIGHT_BYTES=18888896\nCPU_LIGHT_T1=\nEND_QUICK")["raw"]
+    check("没测到时间就没有粗测值（不是假 0）", raw2.get("cpu_light_single_mbps") is None)
+
+
+# --------------------------------------------------------------------------
+# 9. v1.4.37：延迟取国内组（iperf 的延迟是到欧美节点的）
+# --------------------------------------------------------------------------
+def test_latency_prefers_domestic():
+    yabs = {"iperf": [{"mode": "IPv4", "provider": "X", "loc": "Amsterdam",
+                       "send": 900.0, "recv": 950.0, "latency": 180.0}]}
+    m = BS.extract_metrics(yabs, extra={"net_latency_ms": 32.0})
+    check("有国内组延迟时不用 iperf 的 180 ms", m.get("net_latency_ms") == 32.0, m.get("net_latency_ms"))
+    m2 = BS.extract_metrics(yabs, extra={})
+    check("没有国内组时才退回 iperf 延迟", m2.get("net_latency_ms") == 180.0, m2.get("net_latency_ms"))
+
+
+def test_fix_yabs_empty_array():
+    raw = '{"version":"v1","fio": ],"iperf":[{"mode":"IPv4","send":1,"recv":2,"latency":3}]}'
+    d = B.fix_yabs_json(raw)
+    check('YABS 空数组 "fio": ] 能修', isinstance(d, dict) and d.get("fio") == [], d)
+
+
+# --------------------------------------------------------------------------
+# 10. v1.4.37：多次跑分按维度合并（跑一次 quick 不能把上周的 Geekbench 盖掉）
+# --------------------------------------------------------------------------
+def test_merge_runs():
+    old_std = {"profile": "standard", "status": "complete", "collected_at": 1000,
+               "raw": {"cpu_model": "X", "cpu_cores": 4, "ram_kib": 4194304,
+                       "net_latency_ms": 40.0, "net_down_mbps": 100.0},
+               "latency_groups": {"D": {"median_ms": 40.0, "samples": 3}},
+               "yabs": {"geekbench": [{"version": 6, "single": 1500, "multi": 5000}],
+                        "fio": [{"bs": "4k", "iops_w": 9000, "iops_r": 9000}],
+                        "cpu": {"model": "X", "cores": 4}}}
+    new_quick = {"profile": "quick", "status": "complete", "collected_at": 2000,
+                 "raw": dict(LIGHT_RAW, net_latency_ms=30.0, net_down_mbps=200.0,
+                             disk_seq_write_mbps=500.0, cpu_steal_window_pct=0.5),
+                 "latency_groups": {"D": {"median_ms": 30.0, "samples": 3}}}
+    m = B.merge_runs([new_quick, old_std])
+    check("合并：Geekbench 来自老的 standard", (m["yabs"] or {}).get("geekbench") and
+          m["sources"]["geekbench"]["collected_at"] == 1000, m["sources"].get("geekbench"))
+    check("合并：延迟来自新的 quick", m["raw"].get("net_latency_ms") == 30.0 and
+          m["latency_groups"]["D"]["median_ms"] == 30.0)
+    check("合并：带宽取新的", m["raw"].get("net_down_mbps") == 200.0)
+    check("合并：CPU 来源是 Geekbench", [x["what"] for x in m["dim_sources"]["cpu"]] == ["Geekbench 6"],
+          m["dim_sources"]["cpu"])
+    check("合并：磁盘来源是 fio（不是 dd）", [x["what"] for x in m["dim_sources"]["disk"]] == ["fio"],
+          m["dim_sources"]["disk"])
+    check("合并：runs 计数", m["runs"] == 2)
+    sc = BS.score(BS.extract_metrics(m["yabs"], extra=m["raw"]))
+    cpu = sc["dimensions"]["cpu"]
+    gb_keys = [it["key"] for it in cpu["items"] if it["weight"] > 0]
+    check("合并后 CPU 按 Geekbench 算、不是粗测",
+          not cpu.get("provisional") and not any(k.startswith("cpu_light") for k in gb_keys),
+          (cpu["score"], gb_keys))
+
+    m2 = B.merge_runs([new_quick])
+    check("只有 quick：CPU 来源是粗测", [x["what"] for x in m2["dim_sources"]["cpu"]] == ["CPU 粗测"])
+    check("空列表返回 None", B.merge_runs([]) is None)
+
+    legacy = {"profile": "standard", "collected_at": 500, "raw": {},
+              "yabs": {"cpu": {"model": "Old", "cores": 2, "freq": "2400.000 MHz"},
+                       "mem": {"ram": 2097152}}}
+    m3 = B.merge_runs([legacy])
+    check("老版 standard（raw 为空）型号 / 核数从 YABS 补",
+          m3["raw"].get("cpu_model") == "Old" and m3["raw"].get("cpu_cores") == 2
+          and m3["raw"].get("ram_kib") == 2097152, m3["raw"])
+
+
 def check_steal():
     """CPU 抢占率（steal）——超售的直接证据。"""
     from backend import bench_score as BS
@@ -319,11 +451,17 @@ def main():
     test_memory_capacity()
     test_full_yabs_scoring()
     test_configurable_thresholds()
+    test_cpu_light()
+    test_parse_quick_cpu_light()
+    test_latency_prefers_domestic()
+    test_fix_yabs_empty_array()
+    test_merge_runs()
+    # ⚠️ 必须在统计之前调用 —— 以前放在 bad 算完之后，它的结果从来没被计入（失败也显示通过）
+    check_steal()
 
     for ok, msg in results:
         print("%s  %s" % ("PASS" if ok else "FAIL", msg))
     bad = [m for ok, m in results if not ok]
-    check_steal()
     print("----")
     print("合计 %d 项，失败 %d 项" % (len(results), len(bad)))
     return 1 if bad else 0

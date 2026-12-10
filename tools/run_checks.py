@@ -15,8 +15,10 @@
   8. 保密自查：config.json 未被 git 跟踪
   9. 弹窗草稿回归     tools/test_asset_modal.py（需 Chrome 无头）
   10. 同步提速回归    tools/test_llm_speedup.py（LLM 硬超时 / 增量跳过 / 失败熔断）
-  11. 跑分评分回归    tools/test_bench_score.py（评分引擎 / 反向指标 / 延迟分组 / YABS JSON 修复）
-  12. 跑分浏览器回归  tools/test_bench_browser.py（真实 Chrome 点一次「开始跑分」，端到端）
+  11. 跑分评分回归    tools/test_bench_score.py（评分引擎 / 反向指标 / 延迟分组 / YABS JSON 修复 /
+     CPU 粗测 / 多次跑分按维度合并）
+  12. 跑分浏览器回归  tools/test_bench_browser.py（真实 Chrome 点一次「开始跑分」，端到端；
+     默认走假服务器，不碰真机器）
   13. i18n 完整性   tools/test_i18n_keys.py（缺文案 key 会静默显示裸 key，必须 0）
   14. 下载统计渲染  tools/test_sync_stats.py（浮窗统计不出现裸 key，含总数）
   15. LLM 降级     tools/test_llm_fallback.py（LLM 失败不丢数据 + 超时退避重试）
@@ -30,6 +32,8 @@
   23. 预检勾确认份 tools/test_ai_bridge_confirm.py + test_ai_confirm_ui.py（预检四类判断 /
      勾选提交 / 服务器副本不重复 / 自动+手动备份恢复 / 前端勾选 UI）
   24. 本地免令牌 tools/test_ai_local_notoken.py（本地直连免令牌 / 远程才要 / UI 简化 / 话术无令牌）
+  25. 分段跑分执行器 tools/test_bench_runner.py（预检排段 / 部分完成 / 取消杀进程组 / 409 /
+     历史状态 / 对比合并；假 SSH，不碰真机器）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -205,7 +209,11 @@ def main():
         run_script('test_bench_score',
                    [PY, os.path.join(TOOLS, 'test_bench_score.py')],
                    'tools/test_bench_score.py (跑分评分引擎 / 反向指标 / 延迟分组)')
+        run_script('test_bench_runner',
+                   [PY, os.path.join(TOOLS, 'test_bench_runner.py')],
+                   'tools/test_bench_runner.py (分段跑分 / 预检跳过 / 部分完成 / 取消 / 对比合并)')
         # 真实浏览器回归：跑分弹窗真点一次按钮（EventSource 发 POST 那类 bug 只有它能抓）
+        # v1.4.37 起默认走假服务器（tools/bench_fake_ssh.py）；要测真机器手动加 --real
         run_script('test_bench_browser',
                    [PY, os.path.join(TOOLS, 'test_bench_browser.py')],
                    'tools/test_bench_browser.py (跑分弹窗真实浏览器端到端)')

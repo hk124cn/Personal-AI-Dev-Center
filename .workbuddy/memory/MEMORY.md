@@ -44,6 +44,7 @@
   → 所以：**用户要全量镜像时，别再建议「补过滤清单」** —— 那是给智能过滤用的优化，对全量零影响，纯属答非所问。被用户当场点出过一次。
 - **过滤清单漏了一批构建目录**（仅影响「智能过滤」）：`DEFAULT_SYNC_IGNORE` 只有 9 项，缺 `.next`(Next.js)/`target`(Java)/`.pytest_cache`/`.mypy_cache`/`.tox`/`coverage`/`.cache` 等。AUTO-STOCK 里有 **249 个 `dist` 目录**、11 个 `build` 没被忽略；补齐可从 2,329 再降到 2,122。⚠️ `dist`/`build`/`out` 名字太通用，有「源码真的放在 src/dist 下被误伤」的边缘风险，**暂未改，用户未拍板**。
 - **下载分批（v1.4.25）**：`DL_BATCH_SIZE=600`（`DEV_CENTER_DL_BATCH`）+ `DL_BATCH_GAP=0.5`。每批独立 tar，某批失败不连坐后面；事件 `phase='batch'`（传输中，带 bytes → 前端显示速率）与 `phase='batch_done'`（每批成功信息）。**取消逻辑已改**：`sync_download` 不再 raise `_DownloadCancelled`（会穿出 finally），改 `cancelled` 标志 + break；该异常类只剩 `sync_upload` 在用。
+- **跑分（v1.4.37 预检 + 分段）**：`bench.run_benchmark` = 预检 → `plan_segments` → 分段跑（每段 `checkpoint_cb` 原地存盘）→ `_kill_and_clean`。门槛 `DEFAULT_LIMITS`（Geekbench 可用内存 ≥1536MB；fio 空间 ≥3GB / ARM 1.5GB、内存 ≥256MB），`config.json.bench_preflight` 可覆盖。**新加的远端命令都要经 `_runner`**（写 `.pid` + `timeout -k 15`），否则取消杀不掉。测试目录真实路径带 SSH 用户名，**只在内存里用**，结果里只写种类（/var/tmp｜~｜/tmp）。对比页走 `merge_runs`（各维度取最近一次真测到的）。**测跑分一律用假 SSH（`tools/bench_fake_ssh.py`）或本机 WSL（`tools/bench_wsl_e2e.py`），不在用户服务器上跑**；CPU 粗测刻度是换算的、未校准。
 - **LLM token 消耗实测**（`tools/estimate_llm_tokens.py`）：15 个项目全量重算 = **127,434 输入 + 30,000 输出上限** ≈ **¥0.27/次**，每周一次约 ¥1/月；上了增量跳过后常态更低。
 
 ## 验证与工具

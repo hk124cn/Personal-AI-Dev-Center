@@ -15,8 +15,18 @@
   ② **后端层**：断言 `benchmarks/` 目录新增了结果文件 —— 浏览器只负责发请求，
      真正干活的是后端。EventSource 被拒时后端**根本收不到请求** → 不会新增文件。
 
+v1.4.37 起**默认不连任何真实服务器**：
+    以前它读用户真实的 config.json、对第一台服务器真跑一次 quick ——
+    跑回归就会 SSH 到生产机器上压 CPU 和磁盘，用户没点头不能这么干。
+    现在默认在临时目录里放假配置（tools/bench_fake_ssh.py），跑分走假 SSH；
+    要验证真机器，显式加 --real。
+
+    另外：v1.4.37 起后端跑分线程不随连接断开而停止（关掉弹窗也会跑完并存盘），
+    所以不再需要「第 2 轮 Chrome 保持存活等落盘」，改成直接轮询历史接口等它跑完。
+
 用法：
-    python tools/test_bench_browser.py
+    python tools/test_bench_browser.py          # 假服务器（默认，run_checks 用这个）
+    python tools/test_bench_browser.py --real   # ⚠️ 真的 SSH 到配置里第一台服务器跑 quick
     需要 Chrome；截图留在 %TEMP%/padc_bench_real/
 """
 import os
@@ -51,8 +61,15 @@ def _free_port():
 PORT = int(os.environ.get("BENCH_TEST_PORT") or _free_port())
 OUT = os.path.join(tempfile.gettempdir(), "padc_bench_real")
 os.makedirs(OUT, exist_ok=True)
-os.environ.setdefault("DEV_CENTER_DATA_DIR", os.path.join(
-    os.environ.get("APPDATA", os.path.expanduser("~")), "Personal AI Dev Center", "data"))
+REAL = "--real" in sys.argv
+if REAL:
+    os.environ.setdefault("DEV_CENTER_DATA_DIR", os.path.join(
+        os.environ.get("APPDATA", os.path.expanduser("~")), "Personal AI Dev Center", "data"))
+else:
+    # ⚠️ 必须在 import backend 之前：后端在 import 时就定下配置 / 数据目录
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    from bench_fake_ssh import prepare_fake_env, install_fake_ssh  # noqa: E402
+    FAKE_TMP = prepare_fake_env()
 
 
 def check(name, cond, extra=""):
@@ -107,7 +124,9 @@ INJECT = r"""
               var sc=(st&&st.result&&st.result.score)||{};
               step('DONE|score='+(sc.total_score===null||sc.total_score===undefined?'NOSCORE':sc.total_score)
                    +'|dims='+document.querySelectorAll('.bench-dim').length
-                   +'|rows='+document.querySelectorAll('.bench-items tbody tr').length);
+                   +'|rows='+document.querySelectorAll('.bench-items tbody tr').length
+                   +'|segs='+document.querySelectorAll('.bench-segs-wrap .bench-seg').length
+                   +'|st='+((st&&st.result&&st.result.status)||'?'));
               clearInterval(iv2);
               return;
             }
@@ -139,6 +158,10 @@ def _run_once():
 
     from backend import app as APP
     import uvicorn
+    if not REAL:
+        # 第一台假服务器（fake-big）不加延迟：dump-dom 那轮 Chrome 到点就导出，
+        # 假跑分要在那之前跑完，才能抓到结果态
+        install_fake_ssh(scenarios={"fake-big": {}})
     cfg = uvicorn.Config(APP.app, host="127.0.0.1", port=PORT, log_level="warning")
     server = uvicorn.Server(cfg)
     threading.Thread(target=server.run, daemon=True).start()
@@ -202,43 +225,41 @@ def _run_once():
     check("真的点了「开始跑分」", "CLICKED" in title, title[:150])
     check("前端没有报连接错误", "CONN_ERROR" not in title and "EXCEPTION" not in title, title[:150])
     # 拿到后端 start 事件 → SSE 流通了（EventSource 老 bug 的直接反证）
-    check("前端收到了后端的 start 事件（SSE 流通了）",
-          "GOT_START" in title or "开始跑分" in title, title[:180])
-    # ---- 后端侧：让 Chrome **保持存活**跑完整个流程 ----
-    # ⚠️ 第 1 轮的 Chrome（dump-dom 模式）到点就退出会**掐断 SSE 连接**，
-    #    后端生成器随之中断 → 跑分不落盘。所以这里用 `--remote-debugging-port` 模式
-    #    （不截图、不 dump、不设 virtual-time）让 Chrome 一直活着。
-    # ⚠️ 调试端口必须用**动态空闲端口** —— 写死 9222 会在并发跑回归时
-    #    和上一次残留的 Chrome 抢端口 → Chrome 起不来 → 整个测试假失败。
-    keep_flags = ['--headless=new', '--disable-gpu', '--no-sandbox', '--hide-scrollbars',
-                  '--disable-extensions', '--window-size=1680,1150',
-                  '--remote-debugging-port=%d' % _free_port()]
-    prof2 = tempfile.mkdtemp(prefix="bbench2_")
-    proc = subprocess.Popen([CHROME] + keep_flags + ['--user-data-dir=' + prof2,
-                             'file:///' + vpath.replace("\\", "/")],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    print("  等后端跑完并落盘（Chrome 保持存活，最多 150 秒）...", flush=True)
+    # 「开始跑分」那条马上会被预检进度盖掉（300ms 才查一次），所以预检 / 分段进度 / 结果态都算数：
+    # 这些文字只可能来自后端推过来的事件（老 bug 下连 start 都收不到）
+    check("前端收到了后端推送的事件（SSE 流通了）",
+          any(k in title for k in ("GOT_START", "开始跑分", "PROG|预检", "PROG|（", "DONE|")), title[-180:])
+    if not REAL:
+        check("前端画出了结果（总分环 + 维度）", "DONE|" in title, title[-160:])
+        m2 = re.search(r"segs=(\d+)", title)
+        check("结果里有「本次检测」分段清单", bool(m2) and int(m2.group(1)) >= 1, title[-80:])
+        check("前端拿到的状态是 complete", "st=complete" in title, title[-60:])
+
+    # ---- 后端侧：等这次跑分自己跑完 ----
+    # v1.4.37 起跑分线程不随连接断开而停 —— Chrome 早就退了，后端照样跑完、存盘。
+    sid = None
     try:
-        deadline = time.time() + 150
-        after = bench_files()
-        while time.time() < deadline:
-            time.sleep(3)
-            after = bench_files()
-            if len(after) > len(before):
+        with urllib.request.urlopen(base + "/api/config", timeout=10) as r0:
+            lst = json.loads(r0.read().decode("utf-8"))
+            lst = lst.get("servers", lst) if isinstance(lst, dict) else lst
+            sid = (lst[0] or {}).get("id") if lst else None
+    except Exception:
+        sid = None
+    print("  等后端跑完并落盘（最多 150 秒）...", flush=True)
+    deadline = time.time() + 150
+    while time.time() < deadline:
+        time.sleep(2)
+        if not sid:
+            if len(bench_files()) > len(before):
                 break
-            if proc.poll() is not None:
-                print("    !! Chrome 意外退出", flush=True)
-                break
-    finally:
+            continue
         try:
-            proc.terminate()
-            proc.wait(timeout=10)
+            with urllib.request.urlopen(base + "/api/bench/%s/history?limit=1" % sid, timeout=10) as r1:
+                h = json.loads(r1.read().decode("utf-8"))
+            if not h.get("running") and len(bench_files()) > len(before):
+                break
         except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
-        shutil.rmtree(prof2, ignore_errors=True)
+            continue
 
     after = bench_files()
     check("后端真的收到请求并完成了跑分（新增了结果文件）",
@@ -256,6 +277,9 @@ def _run_once():
             check("落盘结果含磁盘速度", raw.get("disk_seq_write_mbps") is not None,
                   raw.get("disk_seq_write_mbps"))
             check("落盘结果含延迟分组", bool(j.get("latency_groups")), j.get("latency_groups"))
+            check("落盘结果状态是 complete（浏览器早退了，后端照样跑完）",
+                  j.get("status") == "complete", j.get("status"))
+            check("落盘结果带分段清单", bool(j.get("segments")), [x.get("status") for x in j.get("segments") or []])
         except Exception as e:
             check("落盘结果可解析", False, "%s: %s" % (type(e).__name__, e))
 
@@ -274,6 +298,11 @@ def _run_once():
     server.should_exit = True
     time.sleep(1)
     return 1 if bad else 0
+
+
+def _cleanup():
+    if not REAL:
+        shutil.rmtree(FAKE_TMP, ignore_errors=True)
 
 
 def main():
@@ -301,4 +330,10 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if REAL:
+        print("  ⚠️ --real：会 SSH 到配置里第一台服务器跑一次 quick（低优先级）", flush=True)
+    try:
+        rc = main()
+    finally:
+        _cleanup()
+    sys.exit(rc)

@@ -4,7 +4,7 @@
 
 > 本地「多服务器 / 多项目管理面板」——一台面板掌控你的全部开发资源：服务器、远程项目、AI Agent、知识库与个人资产。
 
-![版本](https://img.shields.io/badge/version-1.4.36-blue) ![平台](https://img.shields.io/badge/platform-Windows-lightgrey) ![技术栈](https://img.shields.io/badge/Electron%20%2B%20FastAPI%20%2B%20SPA-green)
+![版本](https://img.shields.io/badge/version-1.4.37-blue) ![平台](https://img.shields.io/badge/platform-Windows-lightgrey) ![技术栈](https://img.shields.io/badge/Electron%20%2B%20FastAPI%20%2B%20SPA-green)
 
 ## 简介
 
@@ -45,7 +45,8 @@ Personal AI Dev Center 是一个运行在本地的个人开发控制台。它把
 - **远程计划任务**：读写服务器 crontab，备份→校验→回写→读回验证→失败回滚
 - **定时同步**：按周/月规则自动跑同步，进度浮窗 + 结果追踪
 - **VPS 跑分 / 采购评估**：quick / standard / full 三档采集，评分引擎多维加权，
-  本地侧测速（你 → VPS 的真实延迟）
+  本地侧测速（你 → VPS 的真实延迟）；开跑前预检内存和磁盘，小机器跑不动的项自动跳过并写明原因，
+  分段保存、可随时取消（v1.4.37，见 `docs/bench-guide.md`）
 - **手机访问（Tailscale）**：响应式布局 + PWA，独立访问令牌，安全边界见 `docs/mobile-access.md`
 - **AI 接入（v1.4.34+）**：让你自己的 AI（Claude / Cursor / WorkBuddy…）扫描本地目录，
   预检后勾选确认，批量登记项目；**本地直连免令牌/API Key**，详见 `docs/ai-bridge.md`

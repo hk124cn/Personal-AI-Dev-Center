@@ -2081,8 +2081,14 @@ def monitor_history(server_id: str):
 
 # ==================== VPS 跑分 / 采购评估 ====================
 # 采集在 backend/bench.py（SSH 执行），评分在 backend/bench_score.py。
-# 三档：quick（零依赖秒级）/ standard（YABS 全套）/ full（+路由+IP质量）
-_BENCH_CANCEL = {}
+# 三档：quick（零依赖，约 30 秒）/ standard（+ YABS 分段）/ full（+路由+IP质量）
+#
+# v1.4.37 起，一次跑分由**后台线程**负责到底：
+#   · 每段跑完就存盘（同一个文件原地覆盖），浏览器关了、弹窗关了都不影响
+#   · 取消标记在线程结束时才清 —— 弹窗关掉再打开，照样能取消
+#   · 同一台服务器同时只允许一个跑分（两个 YABS 抢一台机器，结果都不准）
+_BENCH_CANCEL = {}          # server_id -> threading.Event
+_BENCH_RUNNING = {}         # server_id -> {"profile", "low_priority", "started_at", "message", "file"}
 _BENCH_CANCEL_LOCK = threading.Lock()
 
 
@@ -2093,6 +2099,15 @@ def _bench_server(server_id: str):
     if not server:
         return None
     return server
+
+
+def _bench_module():
+    try:
+        from backend import bench as BENCH
+    except ImportError:
+        sys.path.insert(0, str(BASE_DIR))
+        from backend import bench as BENCH
+    return BENCH
 
 
 def _bench_score_of(result, thresholds=None):
@@ -2109,19 +2124,35 @@ def _bench_score_of(result, thresholds=None):
     return scored
 
 
+def _bench_running_info(server_id: str):
+    with _BENCH_CANCEL_LOCK:
+        info = _BENCH_RUNNING.get(server_id)
+        return dict(info) if info else None
+
+
+def _bench_seg_brief(segments):
+    """历史列表里只带每段的状态和原因（前端画小标签用）。"""
+    out = []
+    for s in segments or []:
+        if isinstance(s, dict):
+            out.append({"key": s.get("key"), "label": s.get("label"),
+                        "status": s.get("status"), "reason": s.get("reason")})
+    return out
+
+
 @app.post("/api/bench/{server_id}")
 def bench_run(server_id: str, profile: str = "quick", low_priority: bool = True):
     """对一台服务器跑分（SSE 流式进度，可取消）。
 
     profile: quick | standard | full
-    low_priority: true 时用 nice -n 19 + ionice -c 3 降权执行，尽量不影响线上业务
+    low_priority: true 时用 nice -n 19 + ionice -c 3 降权执行，并且不跑 iperf3
+
+    事件：start → progress（带 segments 清单）… → done（status=complete/partial/cancelled）
+    一段数据都没测到才发 error。
     """
     from fastapi.responses import StreamingResponse
-    try:
-        from backend import bench as BENCH
-    except ImportError:
-        sys.path.insert(0, str(BASE_DIR))
-        from backend import bench as BENCH
+    import queue
+    BENCH = _bench_module()
 
     if profile not in BENCH.PROFILES:
         raise HTTPException(400, "未知 profile: %s（可选 quick/standard/full）" % profile)
@@ -2131,71 +2162,94 @@ def bench_run(server_id: str, profile: str = "quick", low_priority: bool = True)
 
     cancel_event = threading.Event()
     with _BENCH_CANCEL_LOCK:
+        if server_id in _BENCH_CANCEL:
+            raise HTTPException(409, "这台服务器正在跑分，等它跑完或先取消")
         _BENCH_CANCEL[server_id] = cancel_event
+        _BENCH_RUNNING[server_id] = {"profile": profile, "low_priority": low_priority,
+                                     "started_at": time.time(), "message": "连接服务器…",
+                                     "file": None}
+
+    config = load_json(CONFIG_PATH) or {}
+    thresholds = config.get("bench_thresholds") or None
+    latency_targets = config.get("bench_latency_targets") or None
+    limits = config.get("bench_preflight") or None
+    q = queue.Queue()
+    saved = {"path": None}
+
+    def checkpoint(res):
+        try:
+            saved["path"] = BENCH.save_result(DATA_DIR, server_id, res, path=saved["path"])
+            with _BENCH_CANCEL_LOCK:
+                info = _BENCH_RUNNING.get(server_id)
+                if info is not None:
+                    info["file"] = os.path.basename(saved["path"])
+        except Exception:
+            pass   # 存盘失败不打断跑分，最后还会再存一次
+
+    def progress_cb(d):
+        if d.get("message"):
+            with _BENCH_CANCEL_LOCK:
+                info = _BENCH_RUNNING.get(server_id)
+                if info is not None:
+                    info["message"] = d["message"]
+        q.put(d)
+
+    def worker():
+        item = None
+        try:
+            res = BENCH.run_benchmark(server, profile=profile, low_priority=low_priority,
+                                      progress_cb=progress_cb, cancel_event=cancel_event,
+                                      latency_targets=latency_targets,
+                                      checkpoint_cb=checkpoint, limits=limits)
+            try:
+                path = BENCH.save_result(DATA_DIR, server_id, res, path=saved["path"])
+            except Exception as e:
+                path = "(保存失败: %s)" % e
+            item = {"phase": "collected", "result": res, "path": path}
+        except BENCH.BenchCancelled as e:
+            item = {"phase": "error", "cancelled": True, "message": str(e) or "已取消"}
+        except Exception as e:
+            item = {"phase": "error", "message": "%s: %s" % (type(e).__name__, str(e)[:400])}
+        finally:
+            # 先撤掉「正在跑」的登记、再把结果交给前端：前端收到 done 会马上拉历史，
+            # 顺序反过来的话可能又看到「正在后台跑分」
+            with _BENCH_CANCEL_LOCK:
+                _BENCH_CANCEL.pop(server_id, None)
+                _BENCH_RUNNING.pop(server_id, None)
+            q.put(item or {"phase": "error", "message": "跑分线程意外退出"})
+
+    th = threading.Thread(target=worker, daemon=True)
+    th.start()
 
     def sse(d):
         return "data: %s\n\n" % json.dumps(d, ensure_ascii=False)
 
     def run():
-        try:
-            import queue
-            yield sse({"phase": "start", "profile": profile,
-                       "low_priority": low_priority,
-                       "message": "开始跑分（%s 档%s）" % (
-                           profile, "，低优先级" if low_priority else "，全速")})
-            config = load_json(CONFIG_PATH) or {}
-            thresholds = (config.get("bench_thresholds") or None)
-            latency_targets = config.get("bench_latency_targets") or None
-
-            # 采集放后台线程，SSE 生成器从队列取（否则会阻塞事件循环）
-            q = queue.Queue()
-
-            def progress_cb(d):
-                q.put(d)
-
-            def worker():
-                try:
-                    res = BENCH.run_benchmark(server, profile=profile,
-                                              low_priority=low_priority,
-                                              progress_cb=progress_cb,
-                                              cancel_event=cancel_event,
-                                              latency_targets=latency_targets)
-                    q.put({"phase": "collected", "result": res})
-                except Exception as e:
-                    q.put({"phase": "error", "message": "%s: %s" % (type(e).__name__, str(e)[:400])})
-
-            th = threading.Thread(target=worker, daemon=True)
-            th.start()
-
-            while True:
-                try:
-                    item = q.get(timeout=3.0)
-                except queue.Empty:
-                    if not th.is_alive():
-                        break
-                    # 心跳：防中间代理把长连接掐掉。3 秒一次足够，
-                    # 之前 1 秒一次在 quick 档（13 秒）里刷出 40 多条，前端根本没法看。
-                    yield sse({"phase": "heartbeat"})
-                    continue
-                if item.get("phase") == "collected":
-                    res = item["result"]
-                    scored = _bench_score_of(res, thresholds)
-                    # 落盘保存
-                    try:
-                        path = BENCH.save_result(DATA_DIR, server_id, res)
-                    except Exception as e:
-                        path = "(保存失败: %s)" % e
-                    yield sse({"phase": "done", "result": res, "score": scored,
-                               "saved_to": path})
+        yield sse({"phase": "start", "profile": profile,
+                   "low_priority": low_priority,
+                   "message": "开始跑分（%s 档%s）" % (
+                       profile, "，低优先级" if low_priority else "，全速")})
+        while True:
+            try:
+                item = q.get(timeout=3.0)
+            except queue.Empty:
+                if not th.is_alive() and q.empty():
                     break
-                if item.get("phase") == "error":
-                    yield sse(item)
-                    break
-                # 采集层的进度事件统一是 phase='progress'（step + message）
+                # 心跳：防中间代理把长连接掐掉。3 秒一次足够，
+                # 之前 1 秒一次在 quick 档（13 秒）里刷出 40 多条，前端根本没法看。
+                yield sse({"phase": "heartbeat"})
+                continue
+            if item.get("phase") == "collected":
+                res = item["result"]
+                scored = _bench_score_of(res, thresholds)
+                yield sse({"phase": "done", "status": res.get("status") or "complete",
+                           "result": res, "score": scored, "saved_to": item["path"]})
+                break
+            if item.get("phase") == "error":
                 yield sse(item)
-        finally:
-            with _BENCH_CANCEL_LOCK:
-                _BENCH_CANCEL.pop(server_id, None)
+                break
+            # 采集层的进度事件统一是 phase='progress'（step + message + segments）
+            yield sse(item)
 
     return StreamingResponse(run(), media_type="text/event-stream")
 
@@ -2206,69 +2260,75 @@ def bench_cancel(server_id: str):
         ev = _BENCH_CANCEL.get(server_id)
     if ev:
         ev.set()
-        return {"ok": True, "message": "已请求取消"}
+        return {"ok": True, "message": "已请求取消：正在停掉远端进程、保存已测完的部分"}
     return {"ok": False, "message": "该服务器当前没有在跑分"}
 
 
 @app.get("/api/bench/{server_id}/history")
 def bench_history(server_id: str, limit: int = 20):
-    """历史跑分记录（新的在前）。"""
-    try:
-        from backend import bench as BENCH
-    except ImportError:
-        sys.path.insert(0, str(BASE_DIR))
-        from backend import bench as BENCH
+    """历史跑分记录（新的在前）+ 当前是否有跑分在进行（running）。"""
+    BENCH = _bench_module()
     config = load_json(CONFIG_PATH) or {}
     thresholds = config.get("bench_thresholds") or None
+    running = _bench_running_info(server_id)
     items = []
     for r in BENCH.list_results(DATA_DIR, server_id=server_id, limit=limit):
         try:
             scored = _bench_score_of(r, thresholds)
         except Exception:
             scored = None
+        status = r.get("status") or "complete"
+        # 文件里还写着 running、但已经没有线程在跑它 → 面板中途被关了
+        if status == "running" and not (running and running.get("file") == r.get("_file")):
+            status = "interrupted"
         items.append({
             "collected_at": r.get("collected_at"),
             "saved_at": r.get("saved_at"),
             "profile": r.get("profile"),
             "low_priority": r.get("low_priority"),
+            "status": status,
+            "segments": _bench_seg_brief(r.get("segments")),
             "score": scored,
             "raw": r.get("raw"),
             "latency_groups": r.get("latency_groups"),
         })
-    return {"server_id": server_id, "items": items}
+    return {"server_id": server_id, "items": items, "running": running}
 
 
 @app.get("/api/bench/compare")
 def bench_compare(limit: int = 10):
-    """多服务器横向对比：每台取最近一次跑分。"""
-    try:
-        from backend import bench as BENCH
-    except ImportError:
-        sys.path.insert(0, str(BASE_DIR))
-        from backend import bench as BENCH
+    """多服务器横向对比。
+
+    每台机器各维度取「最近一次真测到的」数据（见 bench.merge_runs）：
+    跑一次 quick 不会把上周 standard 测到的 Geekbench / fio 盖掉。
+    """
+    BENCH = _bench_module()
     config = load_json(CONFIG_PATH) or {}
     thresholds = config.get("bench_thresholds") or None
     rows = []
     for s in config.get("servers", []):
         sid = s.get("id")
-        hist = BENCH.list_results(DATA_DIR, server_id=sid, limit=1)
-        if not hist:
+        hist = BENCH.list_results(DATA_DIR, server_id=sid, limit=30)
+        merged = BENCH.merge_runs(hist) if hist else None
+        if not merged:
             rows.append({"server_id": sid, "server_name": s.get("name"), "has_data": False})
             continue
-        r = hist[0]
         try:
-            scored = _bench_score_of(r, thresholds)
+            scored = _bench_score_of(merged, thresholds)
         except Exception:
             scored = None
         rows.append({
             "server_id": sid,
             "server_name": s.get("name"),
             "has_data": True,
-            "collected_at": r.get("collected_at"),
-            "profile": r.get("profile"),
+            "collected_at": merged.get("collected_at"),
+            "profile": merged.get("profile"),
+            "status": merged.get("status"),
+            "runs": merged.get("runs"),
             "score": scored,
-            "raw": r.get("raw"),
-            "latency_groups": r.get("latency_groups"),
+            "raw": merged.get("raw"),
+            "latency_groups": merged.get("latency_groups"),
+            "dim_sources": merged.get("dim_sources"),
         })
     rows.sort(key=lambda x: (x.get("score") or {}).get("total_score") or -1, reverse=True)
     return {"rows": rows}

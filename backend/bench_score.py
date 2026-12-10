@@ -28,6 +28,15 @@ DEFAULT_THRESHOLDS = {
                         (5000, 70), (6500, 85), (8500, 95), (12000, 100)],
     "sysbench_cpu_single": [(300, 5), (600, 25), (900, 45), (1300, 62),
                              (1800, 78), (2400, 90), (3200, 100)],
+    # CPU 粗测（v1.4.37，零依赖：gzip -6 压一段固定数据的吞吐，MB/s）。
+    # ⚠️ **刻度是换算来的，还没用服务器校准**：一台 Geekbench 6 单核约 2550 分的笔记本
+    #    （Core Ultra 5 228V）实测单核 50 MB/s，按「GB6 单核 ≈ 51 × 粗测单核」把上面
+    #    geekbench_single 的刻度搬过来；全核按「核数 × 单核 × 0.9」对照 geekbench_multi 的档位估。
+    #    误差估计 ±25%。同一次跑分里有 Geekbench 时，粗测只展示、不计分。
+    "cpu_light_single_mbps": [(8, 5), (14, 20), (20, 40), (24, 55), (30, 70),
+                              (36, 85), (42, 95), (50, 100)],
+    "cpu_light_multi_mbps": [(15, 5), (30, 20), (50, 35), (80, 52), (110, 65),
+                             (160, 78), (220, 88), (320, 95), (500, 100)],
     # --- 磁盘 ---
     "fio_4k_rand_write_iops": [(100, 5), (500, 20), (1500, 35), (5000, 55),
                                (12000, 72), (25000, 85), (50000, 95), (90000, 100)],
@@ -311,7 +320,11 @@ def extract_metrics(yabs, extra=None):
         "fseq": fseq,
         "net_down_mbps": net_down if net_down is not None else promoted.get("net_down_mbps"),
         "net_up_mbps": net_up if net_up is not None else promoted.get("net_up_mbps"),
-        "net_latency_ms": net_latency if net_latency is not None else promoted.get("net_latency_ms"),
+        # 延迟**优先用基础体检的国内组中位数**：iperf3 的 latency 是到它的测速服务器
+        # （多在欧美），对「国内访问这台机器快不快」没有参考意义。
+        # 老版 standard 没有基础体检，才退回 iperf3 的值。
+        "net_latency_ms": (promoted.get("net_latency_ms")
+                           if promoted.get("net_latency_ms") is not None else net_latency),
         "seq_write_mbps": promoted.get("seq_write_mbps"),
         "seq_read_mbps": promoted.get("seq_read_mbps"),
         "best_down_loc": best_down_loc,
@@ -373,6 +386,27 @@ def score(metrics, thresholds=None):
                 weight_in_dim=0.5)
     except (TypeError, ValueError, ZeroDivisionError):
         pass
+    # CPU 粗测（零依赖 gzip）：刻度是换算来的（见 DEFAULT_THRESHOLDS 注释），
+    # 所以有 Geekbench 时权重为 0（只展示），没有 Geekbench 时才用它算 CPU 维度，
+    # 而且这时 CPU 维度只按一半计入可信度。
+    has_gb = gb.get("single") is not None or gb.get("multi") is not None
+    light_w = 0.0 if has_gb else 1.0
+    light_recs = [add("cpu", "cpu_light_single_mbps", "CPU 粗测·单核",
+                      raw.get("cpu_light_single_mbps"), " MB/s", weight_in_dim=light_w)]
+    lm = raw.get("cpu_light_multi_mbps")
+    if lm is not None:
+        threads = raw.get("cpu_light_threads")
+        scaling = raw.get("cpu_light_scaling")
+        disp = _fmt(lm, " MB/s")
+        if threads:
+            disp += "（%s 线程%s）" % (threads, "，%.1f× 单核" % scaling if scaling else "")
+        light_recs.append(add("cpu", "cpu_light_multi_mbps", "CPU 粗测·全核", lm, " MB/s",
+                              display=disp, weight_in_dim=light_w))
+    for rec in light_recs:
+        if rec:
+            rec["provisional"] = True
+            if not light_w:
+                rec["reference"] = True
 
     # ---- 磁盘 ----
     # fio 的 4k 随机 IOPS 只有 standard/full 档有；quick 档用 dd 的顺序速度顶上
@@ -435,17 +469,21 @@ def score(metrics, thresholds=None):
             total += rec["score"] * rec["weight"]
             wsum += rec["weight"]
         dim_score = round(total / wsum, 1) if wsum > 0 else None
+        counted = [r for r in info["items"] if r["score"] is not None and r["weight"] > 0]
         dim_results[dim] = {
             "score": dim_score,
             "grade": grade_word(dim_score),
             "label": DIMENSION_LABELS.get(dim, dim),
             "weight": DIMENSION_WEIGHTS.get(dim, 0),
             "items": info["items"],
+            # 这个维度的分数全靠「刻度未校准」的粗测项算出来
+            "provisional": bool(counted) and all(r.get("provisional") for r in counted),
         }
 
     # ---- 总分：按维度权重加权，缺项的维度按 0 计入（并降低可信度） ----
     total_score = None
     covered = 0.0
+    trusted = 0.0
     acc = 0.0
     for dim, dw in DIMENSION_WEIGHTS.items():
         dr = dim_results.get(dim)
@@ -453,11 +491,12 @@ def score(metrics, thresholds=None):
             continue
         acc += dr["score"] * dw
         covered += dw
+        trusted += dw * (0.5 if dr.get("provisional") else 1.0)
     if covered > 0:
         # 按「已覆盖维度」重新归一，避免缺项把总分压低
         total_score = round(acc / covered, 1)
-    # 可信度：覆盖了多少权重
-    confidence = round(covered * 100)
+    # 可信度：覆盖了多少权重（粗测算出来的维度只算一半）
+    confidence = round(trusted * 100)
 
     return {
         "total_score": total_score,
@@ -490,6 +529,8 @@ def summarize(result):
         parts.append("强项：" + "、".join(strong))
     if weak:
         parts.append("短板：" + "、".join(weak))
+    if (dims.get("cpu") or {}).get("provisional"):
+        parts.append("CPU 是零依赖粗测（没跑 Geekbench），分数仅供参考")
     if result.get("confidence", 100) < 80:
         parts.append("（数据覆盖 %d%%，部分维度缺测）" % result["confidence"])
     return "；".join(parts) + "。"

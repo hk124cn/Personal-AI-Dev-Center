@@ -20,7 +20,7 @@
 定时同步调度 · VPS 跑分/采购评估 · 手机访问（Tailscale） · **AI 接入（外部 AI 自动登记项目）** ·
 配置备份与恢复。
 
-当前版本：**1.4.36**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
+当前版本：**1.4.37**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
 
 ---
 
@@ -95,6 +95,8 @@ python backend/test_cron_manager.py      # cron 后端单测
 | `cron_manager.py` | 远程计划任务读写（三类来源、备份-校验-回写-回滚护栏） |
 | `scheduler.py` | 定时同步调度（任务生命周期 + 进度） |
 | `llm_analyzer.py` | 项目 Markdown → LLM 分析（OpenAI 兼容） |
+| `bench.py` | VPS 跑分采集：预检 → 按预检排段 → 分段执行（每段存盘、可取消、杀远端进程组）→ 清理测试目录；`merge_runs` 多次跑分按维度合并 |
+| `bench_score.py` | 跑分评分引擎（原始值 → 0–100 分 + 评级；五维加权；CPU 粗测刻度） |
 | `common_paths.py` | **路径与版本号的唯一解析入口**（区分开发态 / PyInstaller 打包态） |
 | `test_llm.py` / `test_cron_manager.py` | 诊断与单测脚本（非 pytest） |
 
@@ -110,7 +112,7 @@ python backend/test_cron_manager.py      # cron 后端单测
 
 ### 工具 `tools/`
 
-- `run_checks.py` —— **统一回归入口**（改完代码先跑它，见 §8）。当前 29 项。
+- `run_checks.py` —— **统一回归入口**（改完代码先跑它，见 §8）。当前 30 项。
 - `verify_build.py` —— 打包产物完整校验（真启动后端 exe 探 `/openapi.json`，当前 63 条路由）。
 - `swap_dist.py` —— **换包一条龙**（守卫 8765+进程名 → 改名 `dist`→`dist_prev_<旧版>`、
   `dist_new`→`dist` → 清旧包 → 自动调 `verify_build.py` 完整模式）。
@@ -125,7 +127,11 @@ python backend/test_cron_manager.py      # cron 后端单测
 - `test_local_project.py` / `test_mobile_access.py` / `test_monitor_pool.py` —— 本地项目字段 / 手机访问 / 监控优化。
 - `test_ai_bridge.py` / `test_ai_bridge_ui.py` / `test_ai_bridge_confirm.py` /
   `test_ai_confirm_ui.py` / `test_ai_local_notoken.py` —— AI 接入全链路（令牌、幂等、预检勾选、备份、本地免令牌）。
-- `test_bench_score.py` / `test_bench_browser.py` / `test_bench_trend.py` / `local_speedtest.py` —— 跑分模块。
+- `test_bench_score.py` / `test_bench_runner.py` / `test_bench_browser.py` / `test_bench_trend.py` /
+  `local_speedtest.py` —— 跑分模块。**都不碰真实服务器**：`bench_fake_ssh.py` 提供假 SSH 和假面板
+  （`--serve 8790` 手工看界面）；`test_bench_browser.py --real` 才会 SSH 到真机器（先征得用户同意）。
+- `bench_wsl_e2e.py` —— 跑分远端 shell 的**真 Linux** 验证（本机 WSL 冒充 SSH，假 YABS，不访问外网）。
+  改了 `bench.py` 里任何一段远端脚本都手动跑一次；不在 run_checks 里。
 - `recreate_repo.py` —— GitHub 删库重建（清未引用对象，需 `GH_TOKEN` + `--confirm-delete`）。
 - `clean_issue_features.py` / `count_md.py` —— 历史数据清洗 / Markdown 计数。
 
@@ -150,6 +156,11 @@ python backend/test_cron_manager.py      # cron 后端单测
 
 > 目标机**无需安装 Python** —— 这个 exe 自带运行时。Electron 启动时优先 spawn 它，
 > 找不到才回退用系统 `python backend/app.py`。
+
+> ⚠️ 工作区里的 `build_backend.bat` 如果是 **LF 换行**（git 检出时没转 CRLF），cmd 会把里面的中文注释切碎，
+> 报一串 `'xxx' is not recognized`、什么都没打出来。这时直接在仓库根目录执行脚本里那条
+> `backend\build_venv\Scripts\python.exe -m PyInstaller --onefile --name devcenter-backend …` 即可（参数原样照抄，
+> 可加 `--noconfirm`），产物一样落在 `backend/dist/`。
 
 ### 5.2 再构建整包
 
@@ -293,12 +304,13 @@ Chrome 无头参数（`shot_variants.py` 已内置）：
 python tools/run_checks.py
 ```
 
-依次跑（当前 **29 项**）：静态检查（`index.html` 结构/内联 JS 语法、`backend/*.py` 语法、
+依次跑（当前 **30 项**）：静态检查（`index.html` 结构/内联 JS 语法、`backend/*.py` 语法、
 保密自查、版本号一致）→ `test_syncbar.mjs` / `test_syncmerge.mjs` / `test_dash_ssh.mjs` →
-LLM 提速/降级/跑分/趋势 → 安全 R8/R9 + R6/R7/R10 → 弹窗草稿 → 本地项目 → 手机访问 →
+LLM 提速/降级 → 跑分（评分 / 分段执行器 / 浏览器端到端 / 趋势）→ 安全 R8/R9 + R6/R7/R10 → 弹窗草稿 → 本地项目 → 手机访问 →
 监控连接池 → AI 接入全套（后端、UI、预检勾选、备份恢复、本地免令牌）。
 最后汇总通过数。**改完代码先跑它，再谈打包。**
 
+> 跑分的几项（含 `test_bench_browser.py`）v1.4.37 起**默认走假服务器**，不会 SSH 到用户的机器上压测。
 > 全量里 `test_bench_browser.py` 会启无头 Chrome，偶发超时（多为前一次被强杀留下的孤儿 Chrome）。
 > 遇到时**按 PID 确认 `*headless*` 再清**，别按镜像名杀 —— 用户自己的 Chrome 也在跑。
 > 单独重跑该项确认即可，不必因此否定本次改动。
@@ -315,6 +327,10 @@ LLM 提速/降级/跑分/趋势 → 安全 R8/R9 + R6/R7/R10 → 弹窗草稿 �
 
 `python tools/test_cron_realmachine.py` —— 连真机跑 cron 全链路，
 用 `/tmp` 探针文件走写入分支，**不碰真实 crontab**。
+
+跑分：`python tools/bench_wsl_e2e.py` 在本机 WSL 里验证远端脚本（预检、gzip 粗测、timeout 进程组、
+取消后杀干净 + 删测试目录），不碰真机器。真机器上跑分（`test_bench_browser.py --real`）会占用对方
+CPU / 磁盘，**必须用户点头**。
 
 ---
 
@@ -374,7 +390,7 @@ AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai
 
 ## 11. 当前状态速览
 
-- 版本：**1.4.36**（`package.json` 与 `index.html` 的 `APP_VERSION` 必须一致）
+- 版本：**1.4.37**（`package.json` 与 `index.html` 的 `APP_VERSION` 必须一致）
 - 安全加固 R1–R10 **全部完成**（后端绑 127.0.0.1、流式上传、命令注入防护、
   取消机制、PyInstaller 内置后端、原子写配置、知识库 XSS 消毒、子进程树清理…），
   详见 `docs/system-review.md`。
@@ -437,6 +453,26 @@ AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai
   空（面板只绑 127.0.0.1）时 AI 写接口直接放行；只有开了手机/Tailscale 远程访问才要
   `X-AI-Token`。本地 AI 接入卡**不渲染令牌框和启用开关**，话术不含令牌/API Key，
   地址跟随 `location.origin`。详见 `docs/ai-bridge.md`。
+- v1.4.37：**跑分改成「预检 + 分段」，硬件不够的机器也能跑完**（起因：小内存机跑不完整套 YABS）。
+  ① **预检**（架构 / 核数 / MemAvailable / swap / 测试目录剩余 / bash·curl·wget·timeout·gzip）后按门槛排段：
+  Geekbench 要可用内存 ≥1536MB 且 x86_64/aarch64；fio 要剩 ≥3GB（ARM 1.5GB）、≥256MB 内存、不在 tmpfs；
+  低优先级**三档都不跑 iperf3**（以前 full+低优先级仍会跑，和文档不一致）。门槛可用 `config.json.bench_preflight`
+  覆盖；跳过写原因、不算失败。② **分段执行**：基础体检 → YABS 按 `-i -g` / `-f -g -n` / `-f -i -n` 拆成
+  fio / iperf3 / Geekbench 三段，各自 `-w` 出 JSON 再合并（ip_info 只查一次）；每段结束 `checkpoint_cb` 原地存盘；
+  `status` = complete / partial / cancelled，一段都没测到才报错。standard 也先跑基础体检。
+  ③ **真取消**：远端命令包成 `sh -c 'echo $$ > W/.pid; exec "$@"'` + `timeout -k 15 T`（timeout 自建进程组），
+  结束 / 取消时校验 `/proc/PID/cmdline` 含测试目录后 TERM→KILL 整组并删测试目录。测试目录 `/var/tmp` → `~` → `/tmp`
+  且跳过内存盘（以前直接用 `/tmp`）；超过 6 小时的残留目录下次预检时清掉。
+  ④ 跑分线程**不随 SSE 断开而停**（关弹窗照跑）；同一台再跑回 409；history 带 `running`，文件停在 running 又没有
+  线程在跑 → `interrupted`；前端「正在后台跑分」面板可取消。趋势图不收已取消 / 中断的记录。
+  ⑤ quick 加 **CPU 粗测**（gzip -6 压 18.9MB：单核 3 次中位数 + 全核 N 份并发），刻度按「GB6 单核 ≈ 51 × 粗测单核」
+  换算、**未用服务器校准**（±25%）；有 Geekbench 时只参考（权重 0），只靠粗测的维度 `provisional`、可信度算一半。
+  ⑥ 对比页改用 `merge_runs`：每个维度取最近一次真测到的数据（quick 不再盖掉 Geekbench / fio），行带 `dim_sources`，
+  前端悬停显示来源、粗测加「≈」。⑦ 小修：延迟优先国内组（以前被 iperf3 到欧美节点的延迟覆盖）、YABS `"x": ]`
+  空数组修复、wget 测速分支修好、测速目标「apple」其实是 tele2 已改名、steal 采样窗口覆盖 CPU 测试、
+  结果文件名带毫秒防同秒覆盖、`test_bench_score.py` 的 steal 检查以前没计入总数。
+  ⑧ 测试：新增 `test_bench_runner.py`（假 SSH）/ `bench_fake_ssh.py` / `bench_wsl_e2e.py`（WSL 真 Linux，手动）；
+  `test_bench_browser.py` 默认不再 SSH 到真机器。用户文档见 `docs/bench-guide.md`。
 - 参考数据：15 个项目全量重算一次约 12.7 万 input + 3 万 output token（`$0.15/$0.6`
   档位约 ¥0.27），工具 `tools/estimate_llm_tokens.py`。
 - 未做（用户未要求）：文件管理 Web SFTP、Web SSH 终端、阈值告警、手机访问第二阶段。
