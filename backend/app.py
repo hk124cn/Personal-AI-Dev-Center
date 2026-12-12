@@ -2140,12 +2140,125 @@ def _bench_seg_brief(segments):
     return out
 
 
+# ---------- 暂停了、还没确认恢复的常驻 AI 助手（v1.4.38）----------
+# 跑分前暂停的 OpenClaw / Hermes，正常情况下跑完就恢复了。面板中途被关（或者恢复时连不上服务器）
+# 才会留在这本台账里：下次启动面板自动去恢复，跑分弹窗里也会提示、能手动恢复。
+# 服务器上另有一道保险（到点自己恢复），两边谁先到都行。
+_AGENTS_LEDGER_LOCK = threading.Lock()
+
+
+def _agents_ledger_path():
+    return Path(DATA_DIR) / "bench_agents_paused.json"
+
+
+def _agents_ledger():
+    try:
+        d = load_json(_agents_ledger_path())
+    except (ValueError, OSError):
+        d = None
+    return d if isinstance(d, dict) else {}
+
+
+def _agents_ledger_set(server_id, entry):
+    """entry 为 None 就划掉。"""
+    with _AGENTS_LEDGER_LOCK:
+        d = _agents_ledger()
+        if entry is None and server_id not in d:
+            return
+        if entry is None:
+            d.pop(server_id, None)
+        else:
+            d[server_id] = entry
+        path = _agents_ledger_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(path, d)
+
+
+def _agents_ledger_note(server_id, rec, profile):
+    """跑分进度里带着常驻助手的记录 → 记一笔 / 划掉。pending=None（没查清）时不动。"""
+    if rec.get("pending") is False:
+        _agents_ledger_set(server_id, None)
+    elif rec.get("pending") is True:
+        old = _agents_ledger().get(server_id) or {}
+        at = old.get("at") if old.get("run") == rec.get("run") and rec.get("run") else time.time()
+        items = [i for i in rec.get("paused") or [] if i.get("ok")] or rec.get("detected") or []
+        _agents_ledger_set(server_id, {
+            "at": at, "run": rec.get("run"), "until": at + 60 * (int(rec.get("watchdog_min") or 75) + 1),
+            "profile": profile,
+            "items": [{k: i.get(k) for k in ("label", "where", "name")} for i in items]})
+
+
+def _agents_resume_now(server_id):
+    """立刻连上服务器，把跑分前暂停的常驻助手拉起来。没连上 / 脚本没跑起来会抛异常（台账留着）。"""
+    BENCH = _bench_module()
+    server = _bench_server(server_id)
+    if not server:
+        raise HTTPException(404, "服务器不存在")
+    with _BENCH_CANCEL_LOCK:
+        if server_id in _BENCH_CANCEL:
+            raise HTTPException(409, "这台服务器正在跑分，跑完会自动恢复")
+        _BENCH_CANCEL[server_id] = threading.Event()        # 占住：恢复的时候别让新的跑分进来
+    try:
+        client = BENCH._ssh_connect(server)
+        try:
+            rr = BENCH.AGENTS.resume(BENCH._run, client, None)
+        finally:
+            client.close()
+    finally:
+        with _BENCH_CANCEL_LOCK:
+            _BENCH_CANCEL.pop(server_id, None)
+    _agents_ledger_set(server_id, None)
+    if rr.get("none"):
+        return {"ok": True, "items": [], "message": "服务器上已经没有暂停记录了：之前就恢复过（多半是到点自动恢复的）"}
+    bad = [i for i in rr["items"] if not i["ok"]]
+    if bad:
+        return {"ok": False, "items": [BENCH.AGENTS.public_item(i) for i in rr["items"]],
+                "message": "%s 没起来，可以手动执行：%s" % (
+                    "、".join(i["name"] for i in bad),
+                    "；".join(BENCH.AGENTS.manual_command(i) for i in bad))}
+    pub = [BENCH.AGENTS.public_item(i) for i in rr["items"]]
+    return {"ok": True, "items": pub, "message": "已恢复：%s" % "、".join(
+        "%s（%s %s）" % (i["label"], i["where"], i["name"]) for i in pub)}
+
+
+def _agents_resume_pending(waits=(5, 60, 180)):
+    """面板启动后：上次跑分没来得及恢复的，接着去恢复。只连台账里记着的那几台。"""
+    for wait in waits:
+        time.sleep(wait)
+        pend = _agents_ledger()
+        if not pend:
+            return
+        for sid in list(pend):
+            if not _bench_server(sid):
+                _agents_ledger_set(sid, None)               # 这台已经从面板里删掉了
+                continue
+            try:
+                _agents_resume_now(sid)
+                print("[bench] 上次跑分暂停的常驻助手：已去恢复")
+            except Exception as e:  # noqa: BLE001
+                print("[bench] 上次跑分暂停的常驻助手：这次没恢复成（%s）" % type(e).__name__)
+
+
+@app.post("/api/bench/{server_id}/agents/resume")
+def bench_agents_resume(server_id: str):
+    """跑分弹窗里的「现在恢复」：把上次跑分暂停、还没恢复的常驻 AI 助手拉起来。"""
+    try:
+        return _agents_resume_now(server_id)
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "items": [], "message": "没能恢复：%s: %s" % (type(e).__name__, str(e)[:200])}
+
+
 @app.post("/api/bench/{server_id}")
-def bench_run(server_id: str, profile: str = "quick", low_priority: bool = True):
+def bench_run(server_id: str, profile: str = "quick", low_priority: bool = True,
+              pause_agents: bool = False):
     """对一台服务器跑分（SSE 流式进度，可取消）。
 
     profile: quick | standard | full
     low_priority: true 时用 nice -n 19 + ionice -c 3 降权执行，并且不跑 iperf3
+    pause_agents: true 时标准 / 完整档跑之前暂停 OpenClaw / Hermes 等常驻 AI 助手，跑完自动恢复
+                  （见 bench_agents.py；快速体检只检测不暂停）
 
     事件：start → progress（带 segments 清单）… → done（status=complete/partial/cancelled）
     一段数据都没测到才发 error。
@@ -2166,6 +2279,7 @@ def bench_run(server_id: str, profile: str = "quick", low_priority: bool = True)
             raise HTTPException(409, "这台服务器正在跑分，等它跑完或先取消")
         _BENCH_CANCEL[server_id] = cancel_event
         _BENCH_RUNNING[server_id] = {"profile": profile, "low_priority": low_priority,
+                                     "pause_agents": pause_agents,
                                      "started_at": time.time(), "message": "连接服务器…",
                                      "file": None}
 
@@ -2186,12 +2300,19 @@ def bench_run(server_id: str, profile: str = "quick", low_priority: bool = True)
         except Exception:
             pass   # 存盘失败不打断跑分，最后还会再存一次
 
+    run_id = "%d" % int(time.time() * 1000)
+
     def progress_cb(d):
         if d.get("message"):
             with _BENCH_CANCEL_LOCK:
                 info = _BENCH_RUNNING.get(server_id)
                 if info is not None:
                     info["message"] = d["message"]
+        if d.get("agents"):
+            try:
+                _agents_ledger_note(server_id, dict(d["agents"], run=run_id), profile)
+            except Exception:
+                pass   # 台账写不了不影响跑分，服务器上还有一道保险
         q.put(d)
 
     def worker():
@@ -2200,7 +2321,8 @@ def bench_run(server_id: str, profile: str = "quick", low_priority: bool = True)
             res = BENCH.run_benchmark(server, profile=profile, low_priority=low_priority,
                                       progress_cb=progress_cb, cancel_event=cancel_event,
                                       latency_targets=latency_targets,
-                                      checkpoint_cb=checkpoint, limits=limits)
+                                      checkpoint_cb=checkpoint, limits=limits,
+                                      pause_agents=pause_agents)
             try:
                 path = BENCH.save_result(DATA_DIR, server_id, res, path=saved["path"])
             except Exception as e:
@@ -2292,7 +2414,9 @@ def bench_history(server_id: str, limit: int = 20):
             "raw": r.get("raw"),
             "latency_groups": r.get("latency_groups"),
         })
-    return {"server_id": server_id, "items": items, "running": running}
+    return {"server_id": server_id, "items": items, "running": running,
+            # 暂停了还没确认恢复的常驻 AI 助手；正在跑的那次跑完自己会恢复，不用提示
+            "agents_pending": None if running else _agents_ledger().get(server_id)}
 
 
 @app.get("/api/bench/compare")
@@ -3168,5 +3292,8 @@ if __name__ == "__main__":
         print(f"  [remote-access] 对外监听 {_REMOTE_STATE['host']}:8765（已启用令牌校验）")
         print("  [remote-access] 手机经 Tailscale/局域网访问 http://<本机IP>:8765，首次输入访问令牌")
     print("=" * 50)
+    # 上次跑分跑到一半面板被关了：把暂停着的常驻 AI 助手拉起来（没有这种情况就立刻结束）
+    if _agents_ledger():
+        threading.Thread(target=_agents_resume_pending, daemon=True).start()
     # 默认仅绑回环（避免暴露局域网/公网）；remote_access 启用后才对外绑 0.0.0.0（带令牌校验）
     uvicorn.run(app, host=_REMOTE_STATE["host"], port=8765)

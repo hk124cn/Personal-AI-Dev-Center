@@ -737,8 +737,20 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 .bench-segs-wrap{margin-top:14px;padding:10px 12px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:8px}
 .bench-segs-wrap .bsw-title{font-size:12px;font-weight:600;color:var(--text)}
 .bench-pre{font-size:11px;color:var(--text-tertiary);line-height:1.6;margin-top:4px}
+.bench-agents{margin-top:10px;padding-top:8px;border-top:1px dashed var(--border)}
+.bench-agents .bench-pre{color:var(--text-secondary)}
+.bench-agents .bench-pre svg{width:12px;height:12px;vertical-align:-2px}
+.bench-agents .ag-ok{color:var(--green)}
+.bench-agents .ag-bad{color:var(--red);font-weight:600}
+.bench-opt.dim{opacity:.55}
 .bench-bg-run{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;padding:12px 14px;border:1px solid var(--accent);background:var(--accent-muted);color:var(--text);border-radius:8px;font-size:12px;line-height:1.6}
 .bench-bg-run svg{width:15px;height:15px;color:var(--accent);animation:bench-spin 1s linear infinite;flex-shrink:0}
+.bench-bg-run.warn,.bench-bg-run.ok{border-color:var(--amber);background:var(--amber-muted);margin-bottom:12px}
+.bench-bg-run.ok{border-color:var(--green);background:var(--green-muted)}
+.bench-bg-run.warn svg,.bench-bg-run.ok svg{animation:none;color:var(--amber)}
+.bench-bg-run.ok svg{color:var(--green)}
+.bench-bg-run .btn svg{width:12px;height:12px;color:inherit}
+.bench-bg-run .bbr-text{flex:1 1 280px;min-width:0}
 .bench-prov{display:inline-block;margin-left:4px;padding:0 5px;border-radius:4px;font-size:10px;background:var(--amber-muted);color:var(--amber);vertical-align:middle}
 @media (max-width:640px){.bench-seg{flex-wrap:wrap}.bench-seg .bs-l{min-width:0;flex:1 1 0}.bench-seg .bs-r{flex-basis:100%;padding-left:22px}}
 
@@ -955,7 +967,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.37';
+const APP_VERSION = '1.4.38';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -1638,6 +1650,24 @@ const I18N = {
   bench_bg_refresh:{zh:'刷新',en:'Refresh'},
   bench_bg_cancel:{zh:'取消这次跑分',en:'Cancel this run'},
   bench_bg_done:{zh:'后台那次跑分已结束，结果见下方历史记录。',en:'The background run has finished; see the history below.'},
+  bench_pause_label:{zh:'跑标准 / 完整档前暂停 OpenClaw / Hermes，跑完自动恢复',en:'Pause OpenClaw / Hermes before standard / full runs, resume afterwards'},
+  bench_pause_tip:{zh:'自动检测常驻的 AI 助手：systemd 服务和 Docker 容器会先停掉腾内存，跑完（不管成功、失败还是取消）都会拉起来；tmux / nohup 里跑的只报告不动。暂停期间它不回消息。服务器上还有一道保险：就算面板中途关了，到点也会自动恢复。快速体检不暂停。',en:'Detects resident AI assistants: systemd services and Docker containers are stopped first to free memory and started again after the run (success, failure or cancel); ones running in tmux / nohup are only reported. They do not answer messages while paused. A safety net on the server restores them even if this panel is closed midway. The quick check never pauses them.'},
+  bench_ag_title:{zh:'常驻 AI 助手',en:'Resident AI assistants'},
+  bench_ag_paused:{zh:'已暂停 ',en:'Paused '},
+  bench_ag_mem:{zh:'可用内存',en:'available memory'},
+  bench_ag_resumed:{zh:'跑完已恢复',en:'Resumed after the run'},
+  bench_ag_will_resume:{zh:'跑完会自动恢复',en:'Will be resumed after the run'},
+  bench_ag_pend:{zh:'上次跑分暂停的 {names}还没确认恢复（跑完恢复时没连上服务器，或者面板中途被关了）。服务器上的保险会在 {t} 前自动拉起；重新打开面板时也会自动去恢复。',en:'{names} paused by the last run has not been confirmed restored (the server was unreachable at the end, or the panel was closed midway). The safety net on the server restores it by {t}; reopening this panel also restores it.'},
+  bench_ag_pend_late:{zh:'上次跑分暂停的 {names}还没确认恢复。按时间（{t}）服务器上的保险应该已经拉起来了，但还没核实。',en:'{names} paused by the last run has not been confirmed restored. By now ({t}) the safety net on the server should have restored it, but this has not been checked.'},
+  bench_ag_resume_now:{zh:'现在恢复',en:'Restore now'},
+  bench_ag_resuming:{zh:'恢复中…',en:'Restoring…'},
+  bench_ag_resume_fail:{zh:'没能恢复：',en:'Could not restore: '},
+  bench_ag_stale:{zh:'开跑前先恢复了上次没恢复的：',en:'Restored before this run (left paused last time): '},
+  bench_ag_stuck:{zh:'没停下来：',en:'Could not stop: '},
+  bench_ag_off:{zh:'没开「跑之前暂停」，这次没动',en:'"Pause before the run" is off, left running'},
+  bench_ag_quick:{zh:'快速体检不需要腾内存，没暂停',en:'The quick check does not need the memory, left running'},
+  bench_ag_detected:{zh:'检测到 ',en:'Detected '},
+  bench_ag_none:{zh:'没发现在跑的 OpenClaw / Hermes',en:'No running OpenClaw / Hermes found'},
   bench_stream_lost:{zh:'和后端的连接断了；跑分在后台继续，跑完会自动保存',en:'Lost the connection to the backend; the benchmark keeps running in the background and will be saved'},
   nav_bench:{zh:'跑分评估',en:'Benchmarks'},
   bench_title:{zh:'服务器跑分评估',en:'Server benchmark evaluation'},
@@ -3578,7 +3608,41 @@ const BENCH_PROFILES = [
   {key:'standard', icon:'gauge',    label:'标准跑分', desc:'+ YABS 分段（fio / Geekbench / iperf3）· 约 10 分钟 · 跑不动的项自动跳过'},
   {key:'full',     icon:'radar',    label:'完整评估', desc:'+ 路由 / IP 质量 · 约 15 分钟'}
 ];
-let _benchState = {sid:null, profile:'quick', lowPrio:true, running:false, es:null, result:null, cancelTimer:null};
+// 跑标准 / 完整档前暂停 OpenClaw / Hermes 等常驻助手：默认开，选择记在本机浏览器里
+function benchPausePref(){
+  try{ const v=localStorage.getItem('dc-bench-pause-agents'); return v===null?true:v==='1'; }catch(e){ return true; }
+}
+let _benchState = {sid:null, profile:'quick', lowPrio:true, pauseAgents:benchPausePref(), running:false, es:null, result:null, cancelTimer:null};
+
+/* ---- 常驻 AI 助手（v1.4.38）：跑之前暂停了谁、跑完恢复了没有 ---- */
+function benchAgentsHTML(ag){
+  if(!ag) return '';
+  const rows=[];
+  const nm=function(x){ return escapeHtml((x.label||x.kind||'')+'（'+(x.where||'')+' '+(x.name||'')+'）'); };
+  const paused=(ag.paused||[]).filter(function(x){ return x.ok; });
+  const stuck=(ag.paused||[]).filter(function(x){ return !x.ok; });
+  const res=ag.resumed||[];
+  if(paused.length){
+    let h=icon('pause-circle')+' '+escapeHtml(t('bench_ag_paused'))+paused.map(nm).join('、');
+    if(ag.mem_before_mb&&ag.mem_after_mb) h+=escapeHtml('，'+t('bench_ag_mem')+' '+(ag.mem_before_mb/1024).toFixed(1)+' → '+(ag.mem_after_mb/1024).toFixed(1)+' GB');
+    rows.push(h);
+  }
+  if(ag.resume_error) rows.push('<span class="ag-bad">'+icon('alert-triangle')+' '+escapeHtml(ag.resume_error)+'</span>');
+  else if(res.length) rows.push('<span class="ag-ok">'+icon('check-circle')+' '+escapeHtml(t('bench_ag_resumed'))+'</span>');
+  else if(ag.pending) rows.push(escapeHtml(t('bench_ag_will_resume')));
+  if(ag.resume_note) rows.push(icon('info')+' '+escapeHtml(ag.resume_note));
+  if((ag.stale_restored||[]).length) rows.push(icon('info')+' '+escapeHtml(t('bench_ag_stale'))+ag.stale_restored.map(nm).join('、'));
+  if(stuck.length) rows.push('<span class="ag-bad">'+icon('alert-triangle')+' '+escapeHtml(t('bench_ag_stuck'))+stuck.map(nm).join('、')+'</span>');
+  if(ag.error) rows.push('<span class="ag-bad">'+icon('alert-triangle')+' '+escapeHtml(ag.error)+'</span>');
+  if(!(ag.paused||[]).length&&(ag.detected||[]).length){
+    const why=!ag.enabled?t('bench_ag_off'):(!ag.applies?t('bench_ag_quick'):'');
+    rows.push(escapeHtml(t('bench_ag_detected'))+ag.detected.map(function(x){ return nm(x)+(x.mem_mb?' '+x.mem_mb+' MB':''); }).join('、')+(why?escapeHtml('。'+why):''));
+  }
+  (ag.others||[]).forEach(function(o){ rows.push(escapeHtml((o.label||'')+'（'+(o.where||'')+(o.mem_mb?' '+o.mem_mb+' MB':'')+'）：'+(o.why||''))); });
+  if(!rows.length) rows.push('<span style="color:var(--text-tertiary)">'+escapeHtml(t('bench_ag_none'))+'</span>');
+  return '<div class="bench-agents"><div class="bsw-title">'+escapeHtml(t('bench_ag_title'))+'</div>'
+    +rows.map(function(x){ return '<div class="bench-pre">'+x+'</div>'; }).join('')+'</div>';
+}
 
 /* ---- 分段状态（v1.4.37）：预检后每一段一行，跳过 / 失败都写明原因 ---- */
 const BENCH_SEG_ICON={ok:'check-circle',running:'loader',pending:'circle',skipped:'minus-circle',failed:'x-circle',cancelled:'slash'};
@@ -3627,6 +3691,12 @@ function benchSetProfile(k){
   const el=document.getElementById('bench-prof'); if(el) el.innerHTML=BENCH_PROFILES.map(p=>benchProfileBtn(p.key)).join('');
   const d=document.getElementById('bench-prof-desc');
   if(d){ const p=BENCH_PROFILES.find(x=>x.key===k); d.textContent=p?p.desc:''; }
+  const po=document.getElementById('bench-pause-opt'); if(po) po.classList.toggle('dim', k==='quick');
+}
+function benchSetPauseAgents(v){
+  _benchState.pauseAgents=!!v;
+  try{ localStorage.setItem('dc-bench-pause-agents', v?'1':'0'); }catch(e){}
+  const el=document.getElementById('bench-pause-agents'); if(el) el.checked=!!v;
 }
 function benchSetLowPrio(v){
   _benchState.lowPrio=!!v;
@@ -3656,7 +3726,7 @@ function benchFmtTime(ts){
 function openServerBench(id){
   const s=getServer(id); if(!s) return;
   clearTimeout(_benchState.cancelTimer); clearTimeout(_benchState.bgPoll);
-  _benchState={sid:id, profile:'quick', lowPrio:true, running:false, es:null, result:null, cancelTimer:null};
+  _benchState={sid:id, profile:'quick', lowPrio:true, pauseAgents:benchPausePref(), running:false, es:null, result:null, cancelTimer:null};
   state.modal={title:'📊 跑分评估 · '+s.name, body:benchHTML(s), size:'modal-xl'};
   render();
   if(window.lucide) lucide.createIcons();
@@ -3668,8 +3738,10 @@ function benchHTML(s){
     <span id="bench-prof-desc" style="font-size:11px;color:var(--text-tertiary)">${BENCH_PROFILES[0].desc}</span>
     <span style="flex:1"></span>
     <label class="bench-opt"><input type="checkbox" id="bench-lowprio" ${_benchState.lowPrio?'checked':''} onchange="benchSetLowPrio(this.checked)"> 低优先级（不影响线上业务）</label>
+    <label class="bench-opt${_benchState.profile==='quick'?' dim':''}" id="bench-pause-opt" title="${escapeHtml(t('bench_pause_tip'))}"><input type="checkbox" id="bench-pause-agents" ${_benchState.pauseAgents?'checked':''} onchange="benchSetPauseAgents(this.checked)"> ${escapeHtml(t('bench_pause_label'))}</label>
     <button class="btn btn-sm btn-primary" id="bench-run-btn" onclick="benchRun()">${icon('play')} 开始跑分</button>
   </div>
+  <div id="bench-agents-pending"></div>
   <div id="bench-body"><div class="bench-note">${icon('info')} 选择档位后点「开始跑分」。开始前会先预检可用内存和磁盘空间，跑不动的项自动跳过并写明原因；每段跑完就存盘，关掉弹窗不会中断。低优先级模式会用 nice + ionice 降权执行，尽量不影响线上业务；standard / full 档耗时较长，建议在低峰期跑。</div></div>
   <div id="bench-hist" class="bench-hist"></div>`;
 }
@@ -3681,7 +3753,11 @@ function benchCancel(){
   benchSetProgress(t('bench_cancelling'));
   // v1.4.37：**不再立刻断流**。后端收到取消会停掉远端进程、存下已测完的部分，
   // 再发一条 done（status=cancelled），这里照常把已测到的成绩画出来。
-  // 万一流断了收不到，40 秒后自己收尾（_benchState.es 存的是 AbortController，要用 abort()）。
+  // 万一流断了收不到，40 秒没动静就自己收尾（_benchState.es 存的是 AbortController，要用 abort()）。
+  // 收到后端消息（含心跳）会重新计时：恢复常驻 AI 助手可能要几十秒（见 benchRun 的 onEvent）
+  benchArmCancelTimer(sid);
+}
+function benchArmCancelTimer(sid){
   clearTimeout(_benchState.cancelTimer);
   _benchState.cancelTimer=setTimeout(function(){
     if(!_benchState.running||_benchState.sid!==sid) return;
@@ -3701,7 +3777,8 @@ function benchSetProgress(msg, done){
 function benchRun(){
   const sid=_benchState.sid; if(!sid) return;
   if(_benchState.running) return;
-  _benchState.running=true; _benchState.result=null;
+  _benchState.running=true; _benchState.result=null; _benchState.agentsMsg=false;
+  const pend=document.getElementById('bench-agents-pending'); if(pend) pend.innerHTML='';   // 这次开头会先恢复
   const btn=document.getElementById('bench-run-btn');
   if(btn){ btn.disabled=true; btn.innerHTML=icon('loader')+' 跑分中…'; }
   const body=document.getElementById('bench-body');
@@ -3712,11 +3789,13 @@ function benchRun(){
       <button class="btn btn-sm" id="bench-cancel-btn" onclick="benchCancel()">取消</button></div>
       <div id="bench-live-segs"></div>
       <div class="bench-pre" id="bench-live-pre"></div>
+      <div id="bench-live-agents"></div>
       <div class="bench-note">跑分会占用 CPU 与磁盘 IO。standard / full 档还会跑 iperf3 打满带宽测速，低优先级模式下会自动跳过带宽压测。关掉弹窗不会中断，跑完自动保存；点「取消」会停掉远端进程，已测完的部分照样保存。</div>`;
   }
   const url=API_BASE+'/api/bench/'+encodeURIComponent(sid)
     +'?profile='+encodeURIComponent(_benchState.profile)
-    +'&low_priority='+(_benchState.lowPrio?'true':'false');
+    +'&low_priority='+(_benchState.lowPrio?'true':'false')
+    +'&pause_agents='+(_benchState.pauseAgents?'true':'false');
   // ⚠️ **不能用 EventSource** —— 它只支持 GET，而后端跑分路由是 POST。
   //    EventSource 发 POST 会被浏览器直接拒绝 → 立刻 onerror → 界面显示「连接中断」。
   //    （2026-10-25 真实事故：Python 侧用 urllib 手动发 POST 测通了，
@@ -3724,11 +3803,13 @@ function benchRun(){
   //    正确做法：fetch + res.body.getReader() 流式读 SSE（与下载/上传进度同一套路）。
   benchStreamSSE(url, {
     onEvent: function(d){
+      const cb=document.getElementById('bench-cancel-btn');
+      const cancelling=!!(cb&&cb.disabled);
+      if(cancelling&&_benchState.sid===sid) benchArmCancelTimer(sid);   // 后端还在收尾，重新计时
       if(d.phase==='start'){ benchSetProgress(d.message||'开始…'); }
       else if(d.phase==='progress'){
-        // 取消中就别让后续进度把「正在取消」盖掉
-        const cb=document.getElementById('bench-cancel-btn');
-        if(!(cb&&cb.disabled)) benchSetProgress(d.message||'进行中…');
+        // 取消中就别让后续进度把「正在取消」盖掉；恢复常驻助手要几秒到几十秒，这一步照样显示
+        if(!cancelling||d.step==='agents_resume') benchSetProgress(d.message||'进行中…');
         if(d.segments){
           const el=document.getElementById('bench-live-segs');
           if(el){ el.innerHTML=benchSegsHTML(d.segments); if(window.lucide) lucide.createIcons(); }
@@ -3736,6 +3817,10 @@ function benchRun(){
         if(d.preflight){
           const el=document.getElementById('bench-live-pre');
           if(el) el.textContent=t('bench_pre_title')+'：'+benchPreText(d.preflight);
+        }
+        if(d.agents){
+          const el=document.getElementById('bench-live-agents');
+          if(el){ el.innerHTML=benchAgentsHTML(d.agents); if(window.lucide) lucide.createIcons(); }
         }
       }
       else if(d.phase==='heartbeat'){ /* 心跳：不显示，避免刷屏 */ }
@@ -3892,6 +3977,7 @@ function benchRenderResult(d){
     segBlock=`<div class="bench-segs-wrap"><div class="bsw-title">${escapeHtml(t('bench_segs_title'))}</div>${benchSegsHTML(segs)}`
       +(res.preflight?`<div class="bench-pre">${escapeHtml(t('bench_pre_title')+'：'+benchPreText(res.preflight))}</div>`:'')
       +(res.notes||[]).map(n=>`<div class="bench-pre">${escapeHtml(n)}</div>`).join('')
+      +benchAgentsHTML(res.agents)
       +`</div>`;
   }
 
@@ -3943,6 +4029,7 @@ async function benchLoadHistory(sid){
     const r=await fetch(API_BASE+'/api/bench/'+encodeURIComponent(sid)+'/history?limit=20');
     const d=await r.json();
     benchShowBg(sid, d.running||null);
+    benchShowAgentsPending(sid, d.agents_pending||null);
     const items=d.items||[];
     if(!items.length){ el.innerHTML=''; return; }
     el.innerHTML=`<div style="font-size:12px;font-weight:600;color:var(--text);margin-bottom:6px">${t('bench_history')}</div>`+
@@ -3968,6 +4055,34 @@ async function benchLoadHistory(sid){
 }
 
 /* ---- 后台跑分（v1.4.37）：弹窗关掉再打开时，告诉用户那次还在跑，并且能取消 ---- */
+/* 上次跑分暂停的常驻助手还没确认恢复（面板中途被关 / 恢复时断网）：提示 + 现在恢复 */
+function benchShowAgentsPending(sid, rec){
+  if(_benchState.sid!==sid) return;
+  const el=document.getElementById('bench-agents-pending'); if(!el) return;
+  if(!rec){ if(!_benchState.agentsMsg) el.innerHTML=''; return; }
+  const names=(rec.items||[]).map(function(x){ return (x.label||'')+'（'+(x.where||'')+' '+(x.name||'')+'）'; }).join('、');
+  const late=Date.now()/1000>(rec.until||0);
+  el.innerHTML='<div class="bench-bg-run warn">'+icon('alert-triangle')
+    +'<span class="bbr-text">'+escapeHtml(t(late?'bench_ag_pend_late':'bench_ag_pend').replace('{names}', names).replace('{t}', benchFmtTime(rec.until)))+'</span>'
+    +'<button class="btn btn-sm" id="bench-agents-resume" onclick="benchResumeAgents()">'+icon('play')+' '+escapeHtml(t('bench_ag_resume_now'))+'</button></div>';
+  if(window.lucide) lucide.createIcons();
+}
+async function benchResumeAgents(){
+  const sid=_benchState.sid; if(!sid) return;
+  const b=document.getElementById('bench-agents-resume');
+  if(b){ b.disabled=true; b.textContent=t('bench_ag_resuming'); }
+  let ok=false, msg='';
+  try{
+    const r=await fetch(API_BASE+'/api/bench/'+encodeURIComponent(sid)+'/agents/resume',{method:'POST'});
+    const d=await r.json().catch(function(){ return {}; });
+    ok=!!d.ok; msg=d.message||d.detail||('HTTP '+r.status);
+  }catch(e){ msg=t('bench_ag_resume_fail')+String(e&&e.message||e); }
+  if(_benchState.sid!==sid) return;
+  _benchState.agentsMsg=true;            // 结果留在原处，别被接下来的历史刷新清掉
+  const el=document.getElementById('bench-agents-pending');
+  if(el) el.innerHTML='<div class="bench-bg-run '+(ok?'ok':'warn')+'">'+icon(ok?'check-circle':'alert-triangle')+'<span class="bbr-text">'+escapeHtml(msg)+'</span></div>';
+  if(window.lucide) lucide.createIcons();
+}
 function benchShowBg(sid, info){
   if(_benchState.sid!==sid) return;
   const btn=document.getElementById('bench-run-btn');
@@ -4124,11 +4239,12 @@ function benchPickSetMsg(text, kind){
   if(el) el.innerHTML=(kind==='ok'?icon('check-circle'):kind==='err'?icon('alert-circle'):icon('info'))+' '+escapeHtml(text);
 }
 // Promise 化的单次跑分（供批量串行调用）
-function benchRunOnce(sid, profile, lowPrio){
+function benchRunOnce(sid, profile, lowPrio, pauseAgents){
   return new Promise(function(resolve, reject){
     const url=API_BASE+'/api/bench/'+encodeURIComponent(sid)
       +'?profile='+encodeURIComponent(profile)
-      +'&low_priority='+(lowPrio?'true':'false');
+      +'&low_priority='+(lowPrio?'true':'false')
+      +'&pause_agents='+(pauseAgents?'true':'false');
     // ⚠️ 不能用 EventSource（只支持 GET，后端是 POST）→ 必须 fetch + 流式读
     benchStreamSSE(url, {
       onEvent: function(d){
@@ -4149,7 +4265,7 @@ async function benchPickOne(sid){
   if(bar){ bar.style.display=''; bar.querySelector('i').style.width='35%'; }
   benchPickSetMsg((s.name||sid)+' 跑分中…');
   try{
-    const d=await benchRunOnce(sid, _benchState.profile||'quick', true);
+    const d=await benchRunOnce(sid, _benchState.profile||'quick', true, benchPausePref());
     const sc=d.score||{};
     const el=document.getElementById('bp-score-'+sid);
     if(el){
@@ -4177,7 +4293,7 @@ async function benchPickAll(){
     const bar=document.getElementById('bp-bar-'+ids[i]);
     if(bar){ bar.style.display=''; bar.querySelector('i').style.width='35%'; }
     try{
-      const d=await benchRunOnce(ids[i],'quick',true);
+      const d=await benchRunOnce(ids[i],'quick',true,benchPausePref());
       const sc=d.score||{};
       const el=document.getElementById('bp-score-'+ids[i]);
       if(el){

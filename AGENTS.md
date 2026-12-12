@@ -20,7 +20,7 @@
 定时同步调度 · VPS 跑分/采购评估 · 手机访问（Tailscale） · **AI 接入（外部 AI 自动登记项目）** ·
 配置备份与恢复。
 
-当前版本：**1.4.37**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
+当前版本：**1.4.38**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
 
 ---
 
@@ -96,6 +96,7 @@ python backend/test_cron_manager.py      # cron 后端单测
 | `scheduler.py` | 定时同步调度（任务生命周期 + 进度） |
 | `llm_analyzer.py` | 项目 Markdown → LLM 分析（OpenAI 兼容） |
 | `bench.py` | VPS 跑分采集：预检 → 按预检排段 → 分段执行（每段存盘、可取消、杀远端进程组）→ 清理测试目录；`merge_runs` 多次跑分按维度合并 |
+| `bench_agents.py` | 跑分前暂停 / 跑完恢复常驻 AI 助手（OpenClaw / Hermes）：检测 / 暂停 / 恢复三段远端脚本 + 解析；服务器上留恢复脚本和保险进程 |
 | `bench_score.py` | 跑分评分引擎（原始值 → 0–100 分 + 评级；五维加权；CPU 粗测刻度） |
 | `common_paths.py` | **路径与版本号的唯一解析入口**（区分开发态 / PyInstaller 打包态） |
 | `test_llm.py` / `test_cron_manager.py` | 诊断与单测脚本（非 pytest） |
@@ -113,7 +114,7 @@ python backend/test_cron_manager.py      # cron 后端单测
 ### 工具 `tools/`
 
 - `run_checks.py` —— **统一回归入口**（改完代码先跑它，见 §8）。当前 30 项。
-- `verify_build.py` —— 打包产物完整校验（真启动后端 exe 探 `/openapi.json`，当前 63 条路由）。
+- `verify_build.py` —— 打包产物完整校验（真启动后端 exe 探 `/openapi.json`，当前 64 条路由）。
 - `swap_dist.py` —— **换包一条龙**（守卫 8765+进程名 → 改名 `dist`→`dist_prev_<旧版>`、
   `dist_new`→`dist` → 清旧包 → 自动调 `verify_build.py` 完整模式）。
   ⚠️ 沙箱里它**会"执行两次"**：可见那次常报「找不到 dist_new」，其实前一次已换好 ——
@@ -132,6 +133,9 @@ python backend/test_cron_manager.py      # cron 后端单测
   （`--serve 8790` 手工看界面）；`test_bench_browser.py --real` 才会 SSH 到真机器（先征得用户同意）。
 - `bench_wsl_e2e.py` —— 跑分远端 shell 的**真 Linux** 验证（本机 WSL 冒充 SSH，假 YABS，不访问外网）。
   改了 `bench.py` 里任何一段远端脚本都手动跑一次；不在 run_checks 里。
+- `bench_agents_wsl_e2e.py` —— 暂停 / 恢复常驻 AI 助手的**真 systemd / Docker** 验证（WSL 里建 `*devctest*` 假服务，
+  有 Docker Desktop 和本机 `python:3.12-slim` 镜像时顺带测容器，不下载镜像、不碰别的容器，跑完全删）。
+  改了 `bench_agents.py` 的脚本都手动跑一次；不在 run_checks 里。
 - `recreate_repo.py` —— GitHub 删库重建（清未引用对象，需 `GH_TOKEN` + `--confirm-delete`）。
 - `clean_issue_features.py` / `count_md.py` —— 历史数据清洗 / Markdown 计数。
 
@@ -329,7 +333,7 @@ LLM 提速/降级 → 跑分（评分 / 分段执行器 / 浏览器端到端 / �
 用 `/tmp` 探针文件走写入分支，**不碰真实 crontab**。
 
 跑分：`python tools/bench_wsl_e2e.py` 在本机 WSL 里验证远端脚本（预检、gzip 粗测、timeout 进程组、
-取消后杀干净 + 删测试目录），不碰真机器。真机器上跑分（`test_bench_browser.py --real`）会占用对方
+取消后杀干净 + 删测试目录），`python tools/bench_agents_wsl_e2e.py` 验证暂停 / 恢复常驻助手，都不碰真机器。真机器上跑分（`test_bench_browser.py --real`）会占用对方
 CPU / 磁盘，**必须用户点头**。
 
 ---
@@ -342,6 +346,8 @@ CPU / 磁盘，**必须用户点头**。
 | 同步结果 | `backend/data/latest.json`（运行时在 APPDATA 下） |
 | 知识库 | `%APPDATA%/Personal AI Dev Center/knowledge/<分类>/<id>.md` |
 | AI 预检草案 | `%APPDATA%/Personal AI Dev Center/ai_pending.json`（check 生成、commit 后删除） |
+| 跑分结果 | 数据目录下 `benchmarks/<服务器id>_<时间>.json`（跑的过程中每段原地覆盖） |
+| 暂停了还没确认恢复的常驻助手 | 数据目录下 `bench_agents_paused.json`（正常跑完是空的；面板启动时据此自动去恢复） |
 | 配置备份 | `%APPDATA%/Personal AI Dev Center/backups/config_YYYYMMDD_HHMMSS_微秒.json`（保留 10 份） |
 | 前端偏好（主题、当前页面、分组折叠等） | 浏览器 localStorage |
 | AI 协作者的项目记忆 | `.workbuddy/memory/`（**在版本控制里，见 §1**） |
@@ -390,7 +396,7 @@ AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai
 
 ## 11. 当前状态速览
 
-- 版本：**1.4.37**（`package.json` 与 `index.html` 的 `APP_VERSION` 必须一致）
+- 版本：**1.4.38**（`package.json` 与 `index.html` 的 `APP_VERSION` 必须一致）
 - 安全加固 R1–R10 **全部完成**（后端绑 127.0.0.1、流式上传、命令注入防护、
   取消机制、PyInstaller 内置后端、原子写配置、知识库 XSS 消毒、子进程树清理…），
   详见 `docs/system-review.md`。
@@ -473,6 +479,32 @@ AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai
   结果文件名带毫秒防同秒覆盖、`test_bench_score.py` 的 steal 检查以前没计入总数。
   ⑧ 测试：新增 `test_bench_runner.py`（假 SSH）/ `bench_fake_ssh.py` / `bench_wsl_e2e.py`（WSL 真 Linux，手动）；
   `test_bench_browser.py` 默认不再 SSH 到真机器。用户文档见 `docs/bench-guide.md`。
+- v1.4.38：**标准 / 完整档跑分前暂停常驻 AI 助手（OpenClaw / Hermes），跑完自动恢复**（起因：用户几台服务器上常驻着
+  它们接 QQ，占掉的内存让 Geekbench 过不了 1536MB 门槛）。新文件 `backend/bench_agents.py`。
+  ① **检测**（只读）：`systemctl [--user] show '*.service'` 一次拿全，单元名有 openclaw / clawdbot / moltbot /
+  hermes-gateway / hermes-agent，或名字看不出来但 ExecStart 同时有 openclaw|hermes 和 gateway；容器按名字 / 镜像
+  （`docker inspect` 看 `--rm` 和 swarm / k8s 标签）；进程按命令行匹配后只回传 cgroup（**命令行不回传**），
+  据此认出其他账号的用户服务（root / 免密 sudo 时 `runuser` 去停）、tmux / nohup / pm2 里的（只报告）。
+  ② **暂停**：先写 `~/.devcenter_agents_resume.sh` + `~/.devcenter_agents_paused`（TOKEN / AT / `T=scope|uid|user|name|sudo`），
+  再起 `setsid nohup sh -c "sleep 期限; sh 恢复脚本 令牌"` 保险进程（标准 75 / 完整 120 分钟），然后逐个
+  `systemctl stop` / `docker stop`；停之前查 `Transient=yes`（不停）和在跑的 `RequiredBy / RequisiteOf / BoundBy /
+  ConsistsOf`（不停，写明是谁）；每停一个看一眼记录里有没有 `RESUMING`（重连恢复时两边撞车 → 停手并拉回刚停的）；
+  停完等 2 秒再读 MemAvailable（WSL 新内核把释放的页先攒在 per-CPU 列表里，立刻读会少算）。
+  ③ **恢复**：先写 `RESUMING`、撤保险进程，倒序 start，3 秒后看状态，没起来的 `reset-failed` 再试一次，
+  输出 `WAS=`（恢复前已在跑 = 途中被守护程序拉起来过，结果里提示成绩可能受影响）和 `RESUMED=`。
+  ④ 流程：`run_benchmark(pause_agents=)` 在预检**之前**暂停（预检看到腾出来的内存）、`_kill_and_clean` **之后**恢复，
+  成功 / 失败 / 取消都恢复，SSH 断了重连；上次没恢复的开头先恢复，恢复不了这次不暂停（免得冲掉旧记录）；
+  快速体检只检测。结果 `agents`：detected / others（原因）/ paused / resumed / mem_before_mb / mem_after_mb /
+  pending / error / resume_error / resume_note，**不带账号名 / uid / 进程号**。
+  ⑤ 台账 `bench_agents_paused.json`：进度事件 `agents.pending=True` 记一笔、`False` 划掉；history 返回 `agents_pending`
+  （正在跑时不返回）；新路由 `POST /api/bench/{id}/agents/resume`（「现在恢复」，跑分中 409）；`python backend/app.py`
+  启动时台账非空就后台去恢复（测试里 import app 不会触发）。
+  ⑥ 前端：勾选框默认开（localStorage `dc-bench-pause-agents`），quick 下变淡；进度和结果里「常驻 AI 助手」一块；
+  弹窗顶上「还没确认恢复」提示 + 「现在恢复」；取消后的 40 秒兜底改成**收到后端消息（含心跳）就重新计时**，
+  取消中也显示「恢复常驻助手…」。
+  ⑦ 测试：`test_bench_runner.py` 86 → 141 项（假 SSH 加 `FakeHost`：状态跟着服务器走、重连还在）；
+  新增 `bench_agents_wsl_e2e.py`（WSL 真 systemd + Docker Desktop，73 项，手动）；`bench_fake_ssh.py --serve`
+  多两台演示机（带常驻助手 / 恢复失败一次）。新增 1 条路由（64 条）。
 - 参考数据：15 个项目全量重算一次约 12.7 万 input + 3 万 output token（`$0.15/$0.6`
   档位约 ¥0.27），工具 `tools/estimate_llm_tokens.py`。
 - 未做（用户未要求）：文件管理 Web SFTP、Web SSH 终端、阈值告警、手机访问第二阶段。

@@ -37,6 +37,11 @@ try:
 except ImportError:  # pragma: no cover
     paramiko = None
 
+try:
+    from backend import bench_agents as AGENTS
+except ImportError:  # pragma: no cover  单独以脚本方式加载 bench.py 时
+    import bench_agents as AGENTS
+
 # ---------------------------------------------------------------------------
 # 常量
 # ---------------------------------------------------------------------------
@@ -1049,12 +1054,188 @@ def _segs_copy(segs):
     return [dict(s) for s in segs]
 
 
+# ---------------------------------------------------------------------------
+# 常驻 AI 助手（OpenClaw / Hermes）：跑之前暂停、跑完恢复，细节见 bench_agents.py
+# ---------------------------------------------------------------------------
+def _agents_record(pause_agents, profile):
+    # pending：True = 动过手、还没确认恢复；False = 查过了，没有停着的；None = 没查清
+    #   （面板拿它记台账：中途被关的话，下次启动接着去恢复，见 app.py 的 _agents_ledger_note）
+    return {"enabled": bool(pause_agents), "applies": profile in AGENTS.PAUSE_PROFILES, "pending": None,
+            "detected": [], "others": [], "paused": [], "resumed": [], "stale_restored": [],
+            "mem_before_mb": None, "mem_after_mb": None, "watchdog_min": None,
+            "error": None, "resume_error": None, "resume_note": None}
+
+
+def _agents_prepare(client, result, emit, profile, pause_agents, holder):
+    """检测常驻助手；上次没恢复的先恢复；开关开着、档位需要时暂停。
+
+    出错只记进 result["agents"]，不打断跑分。真的动手停之前先把令牌放进 holder，
+    这样哪怕停到一半出了异常，收尾时也知道要恢复。
+    """
+    rec = _agents_record(pause_agents, profile)
+    result["agents"] = rec
+    emit({"phase": "progress", "step": "agents", "message": "看看有没有常驻的 AI 助手（OpenClaw / Hermes）…"})
+    try:
+        info = AGENTS.detect(_run, client)
+    except Exception as e:
+        rec["error"] = "检测常驻助手失败：%s" % _short(e)
+        return
+    if info.get("stale"):
+        # 上次跑分暂停的还没恢复（面板中途被关 / 断网 / 电脑睡眠），先恢复
+        try:
+            rr = AGENTS.resume(_run, client, None)
+            rec["stale_restored"] = [AGENTS.public_item(i) for i in rr["items"]]
+            n_ok = sum(1 for i in rr["items"] if i["ok"])
+            result["notes"].append("上次跑分暂停的常驻助手还没恢复（面板中途被关或断网了），"
+                                   "这次开跑前先恢复了 %d 个" % n_ok)
+            info = AGENTS.detect(_run, client)
+        except Exception as e:
+            # 旧记录还在服务器上：这次别再暂停，否则会把「上次停了哪些」冲掉
+            rec["error"] = "恢复上次暂停的常驻助手时出错，这次不再暂停：%s" % _short(e)
+            return
+    rec["pending"] = False
+    targets, others = AGENTS.plan_targets(info)
+    rec["detected"] = [AGENTS.public_target(t) for t in targets]
+    rec["others"] = others
+    if not targets:
+        msg = "没发现在跑的 OpenClaw / Hermes"
+        if others:
+            msg = "检测到 %s 在跑，但没法保证停了能原样拉起来，没动它（原因写在结果里）" % "、".join(
+                sorted(set(o["label"] for o in others)))
+        emit({"phase": "progress", "step": "agents", "message": msg, "agents": dict(rec)})
+        return
+    names = "、".join(AGENTS.describe(t) for t in targets)
+    if not pause_agents:
+        emit({"phase": "progress", "step": "agents",
+              "message": "检测到常驻助手：%s。没开「跑之前暂停」，这次不动它们" % names, "agents": dict(rec)})
+        return
+    if profile not in AGENTS.PAUSE_PROFILES:
+        emit({"phase": "progress", "step": "agents",
+              "message": "检测到常驻助手：%s。快速体检用不了多少内存，不暂停" % names, "agents": dict(rec)})
+        return
+    token = AGENTS.new_token()
+    deadline = AGENTS.WATCHDOG_SEC.get(profile, 75 * 60)
+    holder["token"] = token
+    rec["watchdog_min"] = deadline // 60
+    rec["pending"] = True                # 先记上再动手：停到一半面板没了也查得到
+    emit({"phase": "progress", "step": "agents", "message": "暂停常驻助手：%s…" % names, "agents": dict(rec)})
+    try:
+        pr = AGENTS.pause(_run, client, targets, token, deadline)
+    except Exception as e:
+        rec["error"] = "暂停常驻助手时出错：%s" % _short(e)
+        return
+    if pr.get("abort"):
+        holder.pop("token", None)        # 什么都没停，不用恢复
+        rec["watchdog_min"] = None
+        rec["pending"] = False
+        rec["error"] = "没暂停常驻助手：%s" % pr["abort"]
+        emit({"phase": "progress", "step": "agents", "message": rec["error"], "agents": dict(rec)})
+        return
+    # 停之前又查出「停了拉不回来」的，脚本没动它：挪到「只报告」里，写明原因
+    mem = {(t["scope"], t["name"]): t.get("rss_kib") for t in targets}
+    skipped = [i for i in pr["items"] if i["skip"]]
+    holder["skip"] = set((i["scope"], i["name"]) for i in skipped)
+    for i in skipped:
+        pub = AGENTS.public_item(i)
+        rec["others"].append({"kind": pub["kind"], "label": pub["label"],
+                              "where": "%s %s" % (pub["where"], pub["name"]), "why": i["skip"],
+                              "mem_mb": AGENTS._mb(mem.get((i["scope"], i["name"])))})
+    tried = [i for i in pr["items"] if not i["skip"]]
+    rec["paused"] = [AGENTS.public_item(i) for i in tried]
+    if not pr["done"]:
+        rec["error"] = "暂停到一半连接断了，收尾时会重连恢复"
+    elif not tried:
+        # 一个都没停：把服务器上的暂停记录和保险进程撤掉就行
+        rec["watchdog_min"] = None
+        try:
+            AGENTS.resume(_run, client, token)
+            holder.pop("token", None)
+            rec["pending"] = False
+        except Exception:
+            pass                         # 留着 token，收尾时再撤一次
+        emit({"phase": "progress", "step": "agents",
+              "message": "检测到常驻助手，但停了没法原样拉起来，没动它（原因写在结果里）", "agents": dict(rec)})
+        return
+    rec["mem_before_mb"] = AGENTS._mb(pr.get("mem_before_kib"))
+    rec["mem_after_mb"] = AGENTS._mb(pr.get("mem_after_kib"))
+    ok = [i for i in tried if i["ok"]]
+    msg = "已暂停 %d 个常驻助手" % len(ok)
+    if rec["mem_before_mb"] and rec["mem_after_mb"]:
+        msg += "，可用内存 %.1f → %.1f GB" % (rec["mem_before_mb"] / 1024.0, rec["mem_after_mb"] / 1024.0)
+    bad = [i for i in tried if not i["ok"]]
+    if bad:
+        msg += "；%s 没停下来" % "、".join(i["name"] for i in bad)
+    emit({"phase": "progress", "step": "agents", "message": msg, "agents": dict(rec)})
+
+
+def _agents_restore(client, server, connect, result, emit, holder):
+    """把这次暂停的常驻助手拉起来。SSH 断了就重连；实在连不上，服务器上的保险会到点恢复。"""
+    rec = result.get("agents")
+    if rec is None:
+        rec = result["agents"] = _agents_record(True, result.get("profile"))
+    emit({"phase": "progress", "step": "agents_resume", "message": "恢复常驻助手…"})
+    wait_min = rec.get("watchdog_min") or 75
+    c, fresh = client, None
+    try:
+        if not _alive(c):
+            fresh = (connect or _ssh_connect)(server)
+            c = fresh
+        rr = AGENTS.resume(_run, c, holder.get("token"))
+    except Exception as e:
+        rec["resume_error"] = ("没能恢复（%s）。服务器上的保险会在开跑后 %d 分钟内自动恢复，"
+                               "下次跑分开头也会先恢复" % (_short(e), wait_min))
+        emit({"phase": "progress", "step": "agents_resume", "message": rec["resume_error"], "agents": dict(rec)})
+        return
+    finally:
+        if fresh is not None:
+            try:
+                fresh.close()
+            except Exception:
+                pass
+    rec["pending"] = False
+    if rr.get("none") or rr.get("other"):
+        rec["resume_note"] = "服务器上的暂停记录已经不在了，多半是保险进程到点已经恢复过"
+        emit({"phase": "progress", "step": "agents_resume", "message": rec["resume_note"], "agents": dict(rec)})
+        return
+    items = [i for i in rr["items"] if (i["scope"], i["name"]) not in (holder.get("skip") or ())]
+    rec["resumed"] = [AGENTS.public_item(i) for i in items]
+    # 停下来之后、恢复之前又在跑了：多半有守护程序 / 定时任务盯着它
+    stopped = set((p["scope"], p["name"]) for p in rec["paused"] if p["ok"])
+    back = [i["name"] for i in items if i["was_up"] and (i["scope"], i["name"]) in stopped]
+    if back:
+        rec["resume_note"] = ("%s 在跑分途中自己起来了（可能有守护程序或定时任务盯着它），"
+                              "这次的成绩可能受影响" % "、".join(back))
+    bad = [i for i in items if not i["ok"]]
+    if bad:
+        rec["resume_error"] = "%s 没起来（状态：%s），可以手动执行：%s" % (
+            "、".join(i["name"] for i in bad),
+            "、".join(i["state"] or "未知" for i in bad),
+            "；".join(AGENTS.manual_command(i) for i in bad))
+        emit({"phase": "progress", "step": "agents_resume", "message": rec["resume_error"], "agents": dict(rec)})
+    else:
+        emit({"phase": "progress", "step": "agents_resume",
+              "message": "常驻助手已恢复：%d 个" % len(items), "agents": dict(rec)})
+
+
+def _agents_suffix(result):
+    """跑分整体失败时，在错误信息后面补一句常驻助手的下落。"""
+    rec = result.get("agents") or {}
+    if rec.get("resume_error"):
+        return "；⚠️ 常驻助手：" + rec["resume_error"]
+    if rec.get("resumed"):
+        return "（暂停的常驻助手已恢复）"
+    return ""
+
+
 def run_benchmark(server, profile="standard", low_priority=True,
                   progress_cb=None, cancel_event=None, latency_targets=None,
-                  checkpoint_cb=None, limits=None, connect=None, bandwidth_targets=None):
+                  checkpoint_cb=None, limits=None, connect=None, bandwidth_targets=None,
+                  pause_agents=False):
     """对一台服务器跑分，返回结构化结果。
 
-    流程：连 SSH → 预检（顺带建测试目录）→ 按预检排段 → 逐段跑 → 杀残留、删测试目录。
+    流程：连 SSH → 常驻 AI 助手（检测；pause_agents 且标准 / 完整档时暂停）
+          → 预检（顺带建测试目录）→ 按预检排段 → 逐段跑 → 杀残留、删测试目录 → 恢复常驻助手。
+    暂停放在预检之前：预检看到的就是腾出来之后的内存，原本因内存不够跳过的 Geekbench 能跑上。
 
     · 每段跑完调一次 checkpoint_cb(result)，调用方拿去存盘 —— 后面哪段出事，前面的成绩都在。
     · 某段失败不影响后面的段；取消则停在当前段。
@@ -1084,6 +1265,7 @@ def run_benchmark(server, profile="standard", low_priority=True,
         "preflight": None,
         "segments": [],
         "notes": [],
+        "agents": None,
     }
 
     def cancelled():
@@ -1091,7 +1273,18 @@ def run_benchmark(server, profile="standard", low_priority=True,
 
     client = (connect or _ssh_connect)(server)
     workdir = ""
+    agents_hold = {}       # 真的暂停了常驻助手才有 token，收尾时据此恢复
+    fatal = None
     try:
+        # 不传 cancel_event：停到一半被打断，远端还在停、本地又去恢复，会乱
+        try:
+            _agents_prepare(client, result, emit, profile, pause_agents, agents_hold)
+        except Exception as e:          # 这一步出任何意外都不打断跑分
+            rec = result.get("agents") or _agents_record(pause_agents, profile)
+            rec["error"] = "常驻助手这一步出错：%s" % _short(e)
+            result["agents"] = rec
+        if cancelled():
+            raise BenchCancelled("已取消")
         emit({"phase": "progress", "step": "preflight", "message": "预检：看可用内存、磁盘空间和工具…"})
         pre = _preflight(client, cancel_event)
         workdir = pre.get("work_dir") or ""
@@ -1163,14 +1356,30 @@ def run_benchmark(server, profile="standard", low_priority=True,
                   "segments": _segs_copy(segs)})
     except BenchCancelled:
         pass
+    except Exception as e:
+        fatal = e
     finally:
         if workdir:
             emit({"phase": "progress", "step": "cleanup", "message": "清理远端测试目录…"})
             _kill_and_clean(client, workdir)
+        if agents_hold.get("token"):
+            # 跑分进程都清掉了，内存腾回来了，再把助手拉起来
+            try:
+                _agents_restore(client, server, connect, result, emit, agents_hold)
+            except Exception as e:
+                rec = result.get("agents") or _agents_record(True, profile)
+                rec["resume_error"] = "恢复时出了意外（%s）。服务器上的保险会到点自动恢复" % _short(e)
+                result["agents"] = rec
         try:
             client.close()
         except Exception:
             pass
+
+    if fatal is not None:
+        suffix = _agents_suffix(result)
+        if suffix:
+            raise RuntimeError(_short(fatal, 400) + suffix) from fatal
+        raise fatal
 
     for s in result["segments"]:
         if s["status"] in ("pending", "running"):
@@ -1179,9 +1388,9 @@ def run_benchmark(server, profile="standard", low_priority=True,
     states = [s["status"] for s in result["segments"]]
     if "ok" not in states:
         if cancelled():
-            raise BenchCancelled("已取消，还没测到数据")
+            raise BenchCancelled("已取消，还没测到数据" + _agents_suffix(result))
         why = next((s.get("reason") for s in result["segments"] if s.get("reason")), None)
-        raise RuntimeError(why or "没有测到任何数据")
+        raise RuntimeError((why or "没有测到任何数据") + _agents_suffix(result))
     if cancelled() or "cancelled" in states:
         result["status"] = "cancelled"
     elif "failed" in states:

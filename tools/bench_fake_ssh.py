@@ -3,8 +3,9 @@
 
 两个用处：
   1. FakeSSH：交给 bench.run_benchmark(connect=...)，或替换 bench._ssh_connect。
-     它按命令的形状认出是哪一步（预检 / 基础体检 / 下载 YABS / YABS 某段 / 读结果 / 清理），
-     回放写好的输出。可以让某段失败（测「部分完成」）、卡住（测取消）、断线。
+     它按命令的形状认出是哪一步（常驻助手的检测 / 暂停 / 恢复、预检 / 基础体检 / 下载 YABS /
+     YABS 某段 / 读结果 / 清理），回放写好的输出。可以让某段失败（测「部分完成」）、
+     卡住（测取消）、断线。常驻助手的状态记在 FakeHost 里，断线重连后还是同一台。
   2. serve_fake_panel()：在临时目录里放一份假配置（虚构服务器、TEST-NET 文档地址），
      起一个真的后端，跑分走 FakeSSH。浏览器测试、手工看界面都用它 ——
      **不读用户的 config.json、不写用户的数据目录、不碰真实服务器**。
@@ -51,6 +52,15 @@ BASE_SCENARIO = {
     "hang": (),                  # 这些段一直不结束，直到被取消（测取消）；可含 "base"
     "drop_after": None,          # 这一段跑完后 SSH 断开
     "yabs_missing": False,       # 下载 YABS 失败
+    "priv": "root",              # 面板账号的权限：root / sudo / none
+    "docker": "none",            # ok / sudo / noaccess / none
+    # 常驻助手：[{scope: system|user|user-other|docker|proc, kind, name, rss_mb, …}]，可选的怪毛病：
+    #   skip="transient" / "needed-by:x.service"（停之前才发现不能停）、stuck（停不下来）、
+    #   crash（起不来）、revive（停了又自己起来）、flag="rm" / "managed"（容器）
+    "agents": [],
+    "agents_stale": False,       # 上次暂停的还没恢复
+    "agents_break": (),          # detect / pause / resume：那一步没输出；pause_drop：停到一半断线
+    "agents_flaky": 0,           # 恢复脚本头几次没跑起来（之后正常）
     "delay": {"preflight": 0.0, "base": 0.0, "yabs": 0.0, "seg": 0.0, "other": 0.0},
 }
 
@@ -101,9 +111,112 @@ def scenario(**over):
             sc[k].update(v)
         else:
             sc[k] = v
-    sc["fail"] = set(sc.get("fail") or ())
-    sc["hang"] = set(sc.get("hang") or ())
+    for k in ("fail", "hang", "agents_break"):
+        sc[k] = set(sc.get(k) or ())
     return sc
+
+
+# ---------------------------------------------------------------------------
+# 假服务器上的常驻助手（OpenClaw / Hermes）：状态跟着「服务器」走，不跟着某次连接走
+# ---------------------------------------------------------------------------
+class FakeHost(object):
+    STALE_TOKEN = "feedfacefeedface"
+    OTHER_UID, OTHER_USER = 1001, "someuser"       # 「其他账号」，测它不会跑进结果里
+
+    def __init__(self, sc):
+        self.sc = sc
+        self.agents = [dict(a, up=True) for a in sc.get("agents") or []]
+        self.paused = None                          # 服务器上的暂停记录
+        self.log = []                               # ("stop"/"start", 名字)，测顺序用
+        self.deadline = None
+        self.flaky = int(sc.get("agents_flaky") or 0)
+        if sc.get("agents_stale"):
+            for a in self.agents:
+                a["up"] = False
+            self.paused = {"token": self.STALE_TOKEN, "names": [a["name"] for a in self.agents]}
+
+    def _by_name(self, name):
+        return next((a for a in self.agents if a.get("name") == name), None)
+
+    @staticmethod
+    def _state(a):
+        if a is None:
+            return ""
+        if a.get("scope") == "docker":
+            return "running" if a["up"] else "exited"
+        return "active" if a["up"] else ("failed" if a.get("crash") and a.get("tried") else "inactive")
+
+    def freed_kib(self):
+        return sum(int(a.get("rss_mb") or 0) * 1024 for a in self.agents if not a["up"])
+
+    def mem_avail_kib(self):
+        return int(self.sc["mem_avail_kib"]) + self.freed_kib()
+
+    def detect(self):
+        out = ["BEGIN_AGENTS", "UID=%d" % (0 if self.sc["priv"] == "root" else 1000), "PRIV=%s" % self.sc["priv"],
+               "MEM_AVAIL_KIB=%d" % self.mem_avail_kib()]
+        if self.paused:
+            out += ["STALE_TOKEN=%s" % self.paused["token"], "STALE_AGE=5400"]
+        procs = []
+        for i, a in enumerate(a for a in self.agents if a["up"]):
+            kib, kind, name, scope = int(a.get("rss_mb") or 0) * 1024, a["kind"], a.get("name"), a["scope"]
+            uid = self.OTHER_UID
+            if scope in ("system", "user"):
+                out.append("UNIT=%s|%s|%s|%d" % (scope, kind, name, kib))
+                continue
+            if scope == "docker":
+                out.append("CTR=%064x|%s|%s|%d|%s" % (i + 1, name, kind, kib, a.get("flag") or ""))
+                continue
+            cg = ("/user.slice/user-%d.slice/user@%d.service/app.slice/%s" % (uid, uid, name)
+                  if scope == "user-other" else "/user.slice/user-%d.slice/session-7.scope" % uid)
+            procs.append("PROC=%d|%d|%s|%s|%d|%d|%s" % (4000 + i, uid, kind, cg, kib, kib, self.OTHER_USER))
+        out.append("DOCKER=%s" % self.sc["docker"])
+        return "\n".join(out + procs + ["END_AGENTS"]) + "\n"
+
+    def pause(self, script):
+        out = ["BEGIN_AGENTS_PAUSE", "MEM_BEFORE_KIB=%d" % self.mem_avail_kib()]
+        if self.paused:
+            return "\n".join(out + ["PAUSE_ABORT=上次的暂停记录还在", "END_AGENTS_PAUSE"]) + "\n"
+        token = re.search(r"TOKEN=([0-9a-f]+)", script).group(1)
+        entries = [e.split("|") for e in re.findall(r"^  echo '?T=([^'\n]*)'?$", script, re.M)]
+        self.deadline = int(re.search(r'sleep (\d+); sh ', script).group(1))
+        self.paused = {"token": token, "names": [e[3] for e in entries]}
+        out.append("WATCHDOG_OK=1")
+        for scope, _uid, _user, name, _sudo in entries:
+            a = self._by_name(name) or {}
+            if a.get("skip"):
+                out.append("PAUSED=%s|%s|%s" % (scope, name, a["skip"]))
+            elif a.get("stuck"):
+                out.append("PAUSED=%s|%s|deactivating" % (scope, name))
+            else:
+                a["up"] = False
+                self.log.append(("stop", name))
+                out.append("PAUSED=%s|%s|%s" % (scope, name, self._state(a)))
+        out += ["MEM_AFTER_KIB=%d" % self.mem_avail_kib(), "END_AGENTS_PAUSE"]
+        for a in self.agents:
+            if a.get("revive"):
+                a["up"] = True
+        return "\n".join(out) + "\n"
+
+    def resume(self, want):
+        out = ["BEGIN_AGENTS_RESUME"]
+        if not self.paused:
+            return "\n".join(out + ["RESUME_NONE=1", "END_AGENTS_RESUME"]) + "\n"
+        if want not in ("any", self.paused["token"]):
+            return "\n".join(out + ["RESUME_OTHER=1", "END_AGENTS_RESUME"]) + "\n"
+        out.append("WATCHDOG_STOPPED=1")
+        after = []
+        for name in reversed(self.paused["names"]):
+            a = self._by_name(name)
+            scope = a["scope"]
+            out.append("WAS=%s|%s|%s" % (scope, name, self._state(a)))
+            a["tried"] = True
+            if not a.get("crash"):
+                a["up"] = True
+            self.log.append(("start", name))
+            after.append("RESUMED=%s|%s|%s" % (scope, name, self._state(a)))
+        self.paused = None
+        return "\n".join(out + after + ["END_AGENTS_RESUME"]) + "\n"
 
 
 # ---------------------------------------------------------------------------
@@ -168,8 +281,9 @@ B64_RE = re.compile(r"^echo '?([A-Za-z0-9+/=]+)'? \| base64 -d(.*)$", re.S)
 class FakeSSH(object):
     """按命令形状回放输出。self.calls 记下每一步：(kind, detail)。"""
 
-    def __init__(self, sc=None, speed=1.0):
+    def __init__(self, sc=None, speed=1.0, host=None):
         self.sc = sc if isinstance(sc, dict) and "has" in sc else scenario(**(sc or {}))
+        self.host = host or FakeHost(self.sc)
         self.speed = speed
         self.calls = []
         self.alive = True
@@ -207,6 +321,13 @@ class FakeSSH(object):
         if m:
             script = base64.b64decode(m.group(1)).decode("utf-8", "replace")
             tail = m.group(2)
+            # 暂停脚本里嵌着恢复脚本，所以先认暂停
+            if "BEGIN_AGENTS_PAUSE" in script:
+                return "agents_pause", script
+            if "BEGIN_AGENTS_RESUME" in script:
+                return "agents_resume", tail.split("--", 1)[-1].strip()
+            if "BEGIN_AGENTS" in script:
+                return "agents_detect", ""
             if "BEGIN_PREFLIGHT" in script:
                 return "preflight", tail.strip()
             if "CLEAN_OK" in script:
@@ -227,10 +348,26 @@ class FakeSSH(object):
 
     def _respond(self, kind, detail):
         sc = self.sc
+        if kind.startswith("agents_"):
+            step = kind[len("agents_"):]
+            if step in sc["agents_break"]:
+                return FakeChannel("", err="sh: boom\n", rc=1)
+            if step == "detect":
+                return FakeChannel(self.host.detect(), delay=self._d("agents"))
+            if step == "resume":
+                if self.host.flaky > 0:
+                    self.host.flaky -= 1
+                    return FakeChannel("", err="Connection reset by peer\n", rc=255, delay=self._d("agents"))
+                return FakeChannel(self.host.resume(detail), delay=self._d("agents") * 2)
+            out = self.host.pause(detail)
+            if "pause_drop" in sc["agents_break"]:          # 停到一半断线：服务器上照样停了，这边只看到前半截
+                self.alive = False
+                out = out[:out.index("PAUSED=")]
+            return FakeChannel(out, delay=self._d("agents") * 2)
         if kind == "preflight":
             has = sc["has"]
             lines = ["BEGIN_PREFLIGHT", "ARCH=%s" % sc["arch"], "CPU_CORES=%s" % sc["cores"],
-                     "MEM_TOTAL_KIB=%s" % sc["mem_total_kib"], "MEM_AVAIL_KIB=%s" % sc["mem_avail_kib"],
+                     "MEM_TOTAL_KIB=%s" % sc["mem_total_kib"], "MEM_AVAIL_KIB=%s" % self.host.mem_avail_kib(),
                      "SWAP_TOTAL_KIB=%s" % sc["swap_total_kib"], "SWAP_FREE_KIB=%s" % sc["swap_free_kib"]]
             for c in ("bash", "curl", "wget", "timeout", "gzip", "seq", "fio", "iperf3"):
                 lines.append("HAS_%s=%s" % (c.upper(), 1 if has.get(c) else 0))
@@ -251,7 +388,7 @@ class FakeSSH(object):
             kv = dict(QUICK_TEMPLATE)
             kv.update({"CPU_MODEL": sc["cpu_model"], "CPU_CORES": str(sc["cores"]),
                        "MEM_TOTAL_KIB": str(sc["mem_total_kib"]),
-                       "MEM_AVAIL_KIB": str(sc["mem_avail_kib"]),
+                       "MEM_AVAIL_KIB": str(self.host.mem_avail_kib()),
                        "SWAP_TOTAL_KIB": str(sc["swap_total_kib"]),
                        "CPU_LIGHT_MULTI_N": str(min(int(sc["cores"]), 64))})
             kv.update(sc["quick"])
@@ -303,7 +440,7 @@ class FakeSSH(object):
 # ---------------------------------------------------------------------------
 # 假面板：临时目录 + 假配置 + 真后端（跑分走 FakeSSH）
 # ---------------------------------------------------------------------------
-DEMO_DELAY = {"preflight": 0.6, "base": 3.0, "yabs": 0.8, "seg": 2.5, "other": 0.8}
+DEMO_DELAY = {"preflight": 0.6, "base": 3.0, "yabs": 0.8, "seg": 2.5, "other": 0.8, "agents": 0.7}
 
 DEMO_SERVERS = [
     # (id, 名字, 场景)。地址一律用 RFC 5737 文档地址（192.0.2.0/24），保证连不到任何真机器。
@@ -316,6 +453,18 @@ DEMO_SERVERS = [
                                               "CPU_STEAL_WINDOW_PCT": "3.20"})),
     ("fake-gbfail", "演示机·GB失败", dict(delay=DEMO_DELAY, fail=("yabs_cpu",))),
     ("fake-hang", "演示机·fio卡住", dict(delay=DEMO_DELAY, hang=("yabs_disk",))),
+    # 两个常驻助手占着内存：不暂停时 Geekbench 会因为内存不够被跳过，暂停后能跑
+    ("fake-agents", "演示机·带常驻助手", dict(
+        delay=DEMO_DELAY, cores=2, mem_total_kib=2 * 1024 * 1024, mem_avail_kib=700 * 1024, docker="ok",
+        agents=[
+            {"scope": "user-other", "kind": "openclaw", "name": "openclaw-gateway.service", "rss_mb": 620},
+            {"scope": "docker", "kind": "hermes", "name": "hermes-agent", "rss_mb": 310},
+            {"scope": "proc", "kind": "hermes", "rss_mb": 90},
+        ])),
+    # 跑完恢复时出一次错：看「还没确认恢复」的提示和「现在恢复」按钮
+    ("fake-agents-flaky", "演示机·恢复失败一次", dict(
+        delay=DEMO_DELAY, cores=2, mem_total_kib=2 * 1024 * 1024, mem_avail_kib=700 * 1024, agents_flaky=1,
+        agents=[{"scope": "system", "kind": "openclaw", "name": "openclaw-gateway.service", "rss_mb": 900}])),
 ]
 
 
@@ -357,11 +506,14 @@ def install_fake_ssh(speed=1.0, scenarios=None):
         sys.path.insert(0, ROOT)
     from backend import bench as B
     table = scenarios or {sid: sc for sid, _, sc in DEMO_SERVERS}
-    made = {}
+    made, hosts = {}, {}
 
     def connect(server):
-        c = FakeSSH(scenario(**table.get(server.get("id"), {})), speed=speed)
-        made.setdefault(server.get("id"), []).append(c)
+        sid = server.get("id")
+        sc = scenario(**table.get(sid, {}))
+        host = hosts.setdefault(sid, FakeHost(sc))      # 断开重连、下次再跑，还是同一台
+        c = FakeSSH(sc, speed=speed, host=host)
+        made.setdefault(sid, []).append(c)
         return c
 
     B._ssh_connect = connect

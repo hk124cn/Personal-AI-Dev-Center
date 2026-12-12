@@ -6,6 +6,9 @@
 >
 > v1.4.37 起跑分改成**先预检、再分段跑**：机器跑不动的项（比如小内存机上的 Geekbench）自动跳过并写明原因，
 > 每段跑完就存盘，取消会真的停掉远端进程。见 [「跑之前先预检」](#跑之前先预检跑不动的项自动跳过)。
+>
+> v1.4.38 起标准 / 完整档开跑前会**暂停服务器上常驻的 OpenClaw / Hermes**，腾出内存，跑完自动恢复。
+> 见 [「跑之前暂停常驻 AI 助手」](#跑之前暂停常驻-ai-助手openclaw--hermes)。
 
 ---
 
@@ -123,6 +126,51 @@ powershell -ExecutionPolicy Bypass -File .\deploy_key.ps1 -Name 新加坡
 
 > ⚠️ 你买的机器上如果已经跑着业务，**标准档和完整档务必勾上「低优先级」**。
 
+### 跑之前暂停常驻 AI 助手（OpenClaw / Hermes）
+
+服务器上常驻的 AI 助手（OpenClaw「小龙虾」、Hermes Agent「爱马仕」）连着 QQ / Telegram 之类的聊天渠道，
+一直占着几百 MB 到 1 GB 以上内存。小内存机器上被它们一占，Geekbench 的 1536 MB 门槛就过不了，CPU 只能用粗测。
+
+跑分弹窗里的「跑标准 / 完整档前暂停 OpenClaw / Hermes，跑完自动恢复」**默认勾上**（选择记在本机浏览器里）：
+
+- **标准 / 完整档**：开跑前先检测，能安全停的先停掉，预检看到的就是腾出来之后的内存；
+  跑完（成功、失败、取消都算）先清理测试进程，再把它们原样拉起来。**快速体检只检测、不暂停**（用不了多少内存）。
+- **暂停期间助手不回消息**，标准档大约 10 分钟。
+- 结果的「本次检测」里有一块「常驻 AI 助手」：停了谁、可用内存从多少变成多少、恢复了没有；没动的写明原因。
+
+认得出、会停的：
+
+| 怎么跑的 | 怎么认 | 怎么停 / 起 |
+|---|---|---|
+| systemd 系统服务 | 服务名里有 openclaw（以及改名前的 clawdbot / moltbot）、hermes-gateway / hermes-agent；名字看不出来、但 ExecStart 是 `openclaw … gateway` / `hermes … gateway` 的也算 | `systemctl stop / start`（要 root 或免密 sudo） |
+| 面板账号自己的 systemd 用户服务（`openclaw gateway install`、`hermes gateway install` 的默认装法） | 同上 | `systemctl --user stop / start` |
+| 别的账号的用户服务 | 网关进程所在的服务名 | root / 免密 sudo 时用 `runuser` 切到那个账号去停 |
+| Docker 容器 | 容器名或镜像名 | `docker stop / start` |
+
+这些服务大多设了 `Restart=always`，直接杀进程会被立刻拉起来，所以一律用 stop / start。
+
+只报告、不动的（停了没法原样拉回来，或者会连累别的程序）：
+
+- 在 tmux / screen / nohup / pm2 / supervisor 里跑的；Podman 容器
+- 带 `--rm` 的容器（一停就被删掉）、Swarm / Kubernetes 管着的容器（停了会另起一个）
+- `systemd-run` 起的临时服务（一停就没了）
+- 有别的在跑的服务依赖它（`Requires=` / `BindsTo=` / `PartOf=`）：停它会连带停掉那个，起的时候却不会带起来
+- 面板用的账号没有 root / 免密 sudo 时的系统服务
+
+**保险**（任何一环出事，助手都不会一直停着）：
+
+1. 停之前先在服务器上写好恢复脚本和暂停记录，并起一个后台保险进程：到期限（标准档 75 分钟、完整档 120 分钟）
+   还没被正常恢复，就自己恢复。
+2. SSH 中途断了，收尾时重连再恢复；重连时那边的暂停脚本如果还没停完，会自己停手，刚停的那个也拉回来。
+3. 面板中途被关：本机记着这一笔，**下次打开面板自动去恢复**；跑分弹窗顶上也会提示，可以点「现在恢复」。
+4. 下次在这台跑分（哪怕是快速体检），开头先把上次没恢复的恢复了；恢复不了，这次就不暂停。
+5. 起来后等 3 秒再看一眼：刚起来就崩的再试一次，还不行就如实报告，并给出手动启动的命令。
+
+跑分途中助手自己又起来了（有守护脚本或定时任务盯着它），结果里会提示「这次的成绩可能受影响」。
+
+**隐私**：进程的命令行只在服务器上匹配，不传回来（里面可能带着令牌）；结果和本机记录里只有服务名、
+容器名和内存数，没有账号名、进程号。
+
 ### 中途取消、关掉弹窗、断线
 
 - **分段执行，每段跑完就存一次盘**：基础体检 → fio → iperf3 → Geekbench（最吃内存、最容易出事的放最后）。
@@ -144,6 +192,9 @@ powershell -ExecutionPolicy Bypass -File .\deploy_key.ps1 -Name 新加坡
   跑完、取消、失败都会删掉。
 - 以前的版本把 YABS 和测试文件放在 `/tmp`：有的系统 `/tmp` 是内存盘，fio 的 2 GB 测试文件会直接吃掉内存。
 - 不安装任何软件；YABS 脚本每次下载到测试目录，用完随目录删除。
+- 暂停了常驻 AI 助手时：家目录下的 `.devcenter_agents_resume.sh`（恢复脚本）、`.devcenter_agents_paused`（停了哪些），
+  外加一个后台保险进程（`sleep …; sh ~/.devcenter_agents_resume.sh …`）。正常恢复后两个文件删掉、保险进程撤掉；
+  面板中途被关的话，保险进程到期限恢复完也会删掉它们。
 
 ---
 
@@ -297,6 +348,15 @@ CPU 用粗测顶上（标「粗测」）。直接在服务器上 `curl -sL yabs.
 **Q：跑到一半我关了弹窗 / 点了取消 / 网断了，前面的白跑了吗？**
 不会。每段跑完就存盘。关弹窗不影响后台继续跑；取消和断线会保留已经测完的段，历史里分别标「已取消」「部分完成」。
 
+**Q：跑分的时候，QQ 上的小龙虾 / 爱马仕不回消息了？**
+标准 / 完整档开跑前把它们暂停了，腾内存给 Geekbench，跑完会自动恢复（标准档大约 10 分钟）。
+不想停就在弹窗里取消勾选「跑标准 / 完整档前暂停 OpenClaw / Hermes」，代价是小内存机可能跑不了 Geekbench。
+面板中途被关的话，服务器上的保险最晚到期限会恢复，重新打开面板也会自动去恢复。
+
+**Q：结果说「没发现在跑的 OpenClaw / Hermes」，可那台明明在跑？**
+说明它不是用上面表格里那几种方式跑的，或者服务名、命令行都认不出来。看看结果里有没有「没动它」那几行；
+都没有的话，把它是怎么装、怎么启动的告诉开发者。
+
 **Q：分数比我预期低很多，是不是被坑了？**
 先看**可信度**。低于 100% 说明有维度是估算的，标准档才有完整数据。
 另外先确认延迟分组里的「国内组」是不是被 anycast 节点带偏了。
@@ -322,11 +382,12 @@ CPU 用粗测顶上（标「粗测」）。直接在服务器上 `curl -sL yabs.
 |---|---|---|
 | `python tools/run_checks.py` | 全部回归，跑分相关的是下面四个 | 不碰 |
 | `python tools/test_bench_score.py` | 评分引擎：刻度、反向指标、延迟分组、CPU 粗测、多次跑分合并 | 不碰 |
-| `python tools/test_bench_runner.py` | 分段执行器：预检排段、部分完成、取消杀进程组、409、历史状态、对比合并 | 不碰（假 SSH） |
+| `python tools/test_bench_runner.py` | 分段执行器：预检排段、部分完成、取消杀进程组、409、历史状态、对比合并；常驻助手的暂停 / 恢复 / 台账 / 「现在恢复」 | 不碰（假 SSH） |
 | `python tools/test_bench_browser.py` | 真 Chrome 点一次「开始跑分」，端到端 | 不碰（假服务器） |
 | `python tools/test_bench_trend.py` | 首页徽章、趋势图、超售波动判定 | 不碰 |
 | `python tools/bench_wsl_e2e.py` | **远端 shell 在真 Linux 上对不对**：预检挑目录、gzip 粗测、dd、timeout 进程组、取消后杀干净 + 删目录。改了 `bench.py` 里任何一段远端脚本都要手动跑一次（要装 WSL，约 2 分钟） | 不碰（本机 WSL） |
-| `python tools/bench_fake_ssh.py --serve 8790` | 起一个假面板手工看界面：4 台演示机（全能跑 / 小内存 / Geekbench 失败 / fio 卡住），临时目录里的假配置 | 不碰 |
+| `python tools/bench_agents_wsl_e2e.py` | **暂停常驻助手的三段远端脚本在真 systemd 上对不对**：认服务（含名字看不出来的）、停 / 起、`Restart=always`、保险到点恢复、断线重连撞车、起来就崩、临时服务和被依赖的不停；装了 Docker Desktop 且本机有 `python:3.12-slim` 镜像时顺带测容器（`--rm` / 编排管着的不碰）。改了 `bench_agents.py` 里的脚本都要手动跑一次（要 WSL + systemd，约 3 分钟） | 不碰（本机 WSL / Docker，测试夹具名字都带 devctest，跑完删掉） |
+| `python tools/bench_fake_ssh.py --serve 8790` | 起一个假面板手工看界面：6 台演示机（全能跑 / 小内存 / Geekbench 失败 / fio 卡住 / 带常驻助手 / 恢复失败一次），临时目录里的假配置 | 不碰 |
 | `python tools/test_bench_browser.py --real` | 对配置里第一台服务器真跑一次 quick | ⚠️ **会**，先征得同意 |
 
 以上都要用 `backend/build_venv` 里的 Python（有 fastapi / paramiko / uvicorn）。
@@ -338,12 +399,14 @@ CPU 用粗测顶上（标「粗测」）。直接在服务器上 `curl -sL yabs.
 | 文件 | 作用 |
 |---|---|
 | `backend/bench.py` | 跑分采集：预检 → 排段 → 分段执行（可取消）→ 清理；多次跑分合并（`merge_runs`） |
+| `backend/bench_agents.py` | 跑分前暂停 / 跑完恢复常驻 AI 助手（OpenClaw / Hermes）：检测、暂停、恢复三段远端脚本和解析 |
 | `backend/bench_score.py` | 评分引擎（原始值 → 分数 + 评级；CPU 粗测刻度） |
-| `backend/app.py`（「VPS 跑分」一节） | `/api/bench/*`：跑分 SSE、取消、历史（含正在跑 / 中断）、横向对比 |
+| `backend/app.py`（「VPS 跑分」一节） | `/api/bench/*`：跑分 SSE、取消、历史（含正在跑 / 中断 / 常驻助手还没确认恢复）、「现在恢复」、横向对比 |
 | `tools/local_speedtest.py` | **本地侧**延迟/带宽测试（采购决策用这个） |
 | `tools/test_bench_score.py` | 评分引擎回归测试 |
 | `tools/test_bench_runner.py` | 分段执行器 + 后端接口回归测试（假 SSH） |
 | `tools/test_bench_browser.py` | 跑分弹窗的真实浏览器端到端测试（默认假服务器） |
 | `tools/bench_fake_ssh.py` | 假 SSH / 假面板（测试和手工看界面用） |
 | `tools/bench_wsl_e2e.py` | 远端脚本的真 Linux（WSL）端到端验证 |
+| `tools/bench_agents_wsl_e2e.py` | 暂停 / 恢复常驻助手的真 Linux（WSL + Docker）端到端验证 |
 | `deploy_key.ps1` | 一键把公钥部署到各服务器（首次接入用） |

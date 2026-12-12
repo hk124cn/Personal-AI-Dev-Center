@@ -4,7 +4,7 @@
 
 > A local multi-server / multi-project management panel — one console to rule all your development resources: servers, remote projects, AI agents, knowledge base, and personal assets.
 
-![Version](https://img.shields.io/badge/version-1.4.37-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![Stack](https://img.shields.io/badge/Electron%20%2B%20FastAPI%20%2B%20SPA-green)
+![Version](https://img.shields.io/badge/version-1.4.38-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![Stack](https://img.shields.io/badge/Electron%20%2B%20FastAPI%20%2B%20SPA-green)
 
 ## Introduction
 
@@ -42,7 +42,7 @@ Personal AI Dev Center is a local desktop console that brings everything under o
 - **Host monitoring**: SSH connection pool + single-command batched sampling, ring/list views, multi-series history charts, `top`-consistent CPU metric (iowait/steal broken out); SSH shortcut on detail cards
 - **Remote cron**: read/write server crontabs with backup → validate → write → read-back → rollback guards
 - **Scheduled sync**: weekly/monthly rules with progress overlay and result tracking
-- **VPS benchmarking**: quick / standard / full profiles, weighted scoring engine, client-side speed test (your real latency to the VPS); a preflight check skips tests a small server can't handle (with the reason shown), results are saved per segment and runs can be cancelled (v1.4.37, see `docs/bench-guide.md`)
+- **VPS benchmarking**: quick / standard / full profiles, weighted scoring engine, client-side speed test (your real latency to the VPS); a preflight check skips tests a small server can't handle (with the reason shown), results are saved per segment and runs can be cancelled (v1.4.37); resident OpenClaw / Hermes agents are paused before standard / full runs to free memory and restarted afterwards (v1.4.38, see `docs/bench-guide.md`)
 - **Mobile access (Tailscale)**: responsive layout + PWA with a dedicated access token; see `docs/mobile-access.md`
 - **AI Bridge (v1.4.34+)**: let your own AI (Claude / Cursor / WorkBuddy…) scan local folders, preview then confirm, and batch-register projects. **No token / API Key needed for local desktop use** — see `docs/ai-bridge.md`
 - **Config backup & restore**: automatic snapshots before every write (last 10 kept), diff preview and one-click restore
