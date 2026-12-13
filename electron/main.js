@@ -272,7 +272,12 @@ function createWindow() {
     show: false,
   });
 
-  mainWindow.loadURL(BACKEND_URL);
+  // 每次启动都绕过缓存、向后端重新取页面（v1.4.39）。
+  // 后端现在给页面加了 Cache-Control: no-cache，但**升级前**缓存下来的旧页面不带这个头，
+  // Chromium 会按 Last-Modified 估的保质期直接拿它用 —— 2026-12-12 就是这样：
+  // 后端换成了 v1.4.38，窗口跑的还是 v1.4.37 的页面（日志里重启后一条 GET / 都没有）。
+  // 请求头带 pragma: no-cache，Chromium 就不走缓存（只管这一次导航；页面在本机，几乎不花时间）。
+  mainWindow.loadURL(BACKEND_URL, { extraHeaders: 'pragma: no-cache\n' });
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();

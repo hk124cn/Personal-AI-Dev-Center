@@ -34,6 +34,10 @@
   24. 本地免令牌 tools/test_ai_local_notoken.py（本地直连免令牌 / 远程才要 / UI 简化 / 话术无令牌）
   25. 分段跑分执行器 tools/test_bench_runner.py（预检排段 / 部分完成 / 取消杀进程组 / 409 /
      历史状态 / 对比合并；假 SSH，不碰真机器）
+  26. 跑分断线自测 tools/test_bench_stream.mjs（读到一半断了不报「连接失败」/ 后台跑完直接出结果 /
+     批量跑分等后台跑完；从 index.html 抽真实函数）
+  27. 页面防缓存 tools/test_page_cache.py（页面 / manifest 带 no-cache / Electron 加载强制取新页 /
+     历史接口带齐画结果的字段）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -201,6 +205,8 @@ def main():
                        'tools/test_syncmerge.mjs (问题不污染功能清单 / 内容时间换源)')
             run_script('test_dash_ssh', [NODE, os.path.join(TOOLS, 'test_dash_ssh.mjs')],
                        'tools/test_dash_ssh.mjs (仪表盘监控卡 SSH 按钮 / 两种视图 / 阻止冒泡)')
+            run_script('test_bench_stream', [NODE, os.path.join(TOOLS, 'test_bench_stream.mjs')],
+                       'tools/test_bench_stream.mjs (跑分进度断线不误报 / 后台跑完直接出结果 / 批量等后台)')
         else:
             record('tools/test_syncbar.mjs', False, '找不到 node')
         run_script('test_llm_speedup',
@@ -212,6 +218,9 @@ def main():
         run_script('test_bench_runner',
                    [PY, os.path.join(TOOLS, 'test_bench_runner.py')],
                    'tools/test_bench_runner.py (分段跑分 / 预检跳过 / 部分完成 / 取消 / 对比合并)')
+        run_script('test_page_cache',
+                   [PY, os.path.join(TOOLS, 'test_page_cache.py')],
+                   'tools/test_page_cache.py (页面 no-cache / Electron 强制取新页 / 历史带齐结果字段)')
         # 真实浏览器回归：跑分弹窗真点一次按钮（EventSource 发 POST 那类 bug 只有它能抓）
         # v1.4.37 起默认走假服务器（tools/bench_fake_ssh.py）；要测真机器手动加 --real
         run_script('test_bench_browser',

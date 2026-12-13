@@ -4,7 +4,7 @@
 
 > 本地「多服务器 / 多项目管理面板」——一台面板掌控你的全部开发资源：服务器、远程项目、AI Agent、知识库与个人资产。
 
-![版本](https://img.shields.io/badge/version-1.4.38-blue) ![平台](https://img.shields.io/badge/platform-Windows-lightgrey) ![技术栈](https://img.shields.io/badge/Electron%20%2B%20FastAPI%20%2B%20SPA-green)
+![版本](https://img.shields.io/badge/version-1.4.39-blue) ![平台](https://img.shields.io/badge/platform-Windows-lightgrey) ![技术栈](https://img.shields.io/badge/Electron%20%2B%20FastAPI%20%2B%20SPA-green)
 
 ## 简介
 

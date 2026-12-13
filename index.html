@@ -967,7 +967,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.38';
+const APP_VERSION = '1.4.39';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -1650,6 +1650,7 @@ const I18N = {
   bench_bg_refresh:{zh:'刷新',en:'Refresh'},
   bench_bg_cancel:{zh:'取消这次跑分',en:'Cancel this run'},
   bench_bg_done:{zh:'后台那次跑分已结束，结果见下方历史记录。',en:'The background run has finished; see the history below.'},
+  bench_bg_nodata:{zh:'后台那次跑分结束了，但没有存下结果',en:'The background run ended without saving a result'},
   bench_pause_label:{zh:'跑标准 / 完整档前暂停 OpenClaw / Hermes，跑完自动恢复',en:'Pause OpenClaw / Hermes before standard / full runs, resume afterwards'},
   bench_pause_tip:{zh:'自动检测常驻的 AI 助手：systemd 服务和 Docker 容器会先停掉腾内存，跑完（不管成功、失败还是取消）都会拉起来；tmux / nohup 里跑的只报告不动。暂停期间它不回消息。服务器上还有一道保险：就算面板中途关了，到点也会自动恢复。快速体检不暂停。',en:'Detects resident AI assistants: systemd services and Docker containers are stopped first to free memory and started again after the run (success, failure or cancel); ones running in tmux / nohup are only reported. They do not answer messages while paused. A safety net on the server restores them even if this panel is closed midway. The quick check never pauses them.'},
   bench_ag_title:{zh:'常驻 AI 助手',en:'Resident AI assistants'},
@@ -1668,7 +1669,7 @@ const I18N = {
   bench_ag_quick:{zh:'快速体检不需要腾内存，没暂停',en:'The quick check does not need the memory, left running'},
   bench_ag_detected:{zh:'检测到 ',en:'Detected '},
   bench_ag_none:{zh:'没发现在跑的 OpenClaw / Hermes',en:'No running OpenClaw / Hermes found'},
-  bench_stream_lost:{zh:'和后端的连接断了；跑分在后台继续，跑完会自动保存',en:'Lost the connection to the backend; the benchmark keeps running in the background and will be saved'},
+  bench_stream_lost:{zh:'进度显示断了（电脑待机或网络切换都会这样）；跑分还在后台继续，跑完自动保存',en:'The progress display lost its connection (sleep or a network change can do this); the benchmark keeps running in the background and is saved when it finishes'},
   nav_bench:{zh:'跑分评估',en:'Benchmarks'},
   bench_title:{zh:'服务器跑分评估',en:'Server benchmark evaluation'},
   bench_sub:{zh:'各服务器跑分横向对比（各维度取最近一次实测）',en:'Servers side by side (each dimension from its latest measurement)'},
@@ -3778,6 +3779,8 @@ function benchRun(){
   const sid=_benchState.sid; if(!sid) return;
   if(_benchState.running) return;
   _benchState.running=true; _benchState.result=null; _benchState.agentsMsg=false;
+  _benchState.bgRunning=false; _benchState.bgLost=false; clearTimeout(_benchState.bgPoll);
+  const runStarted=Date.now()/1000;   // 进度流断了以后，靠它认出历史里「刚跑完的那条」
   const pend=document.getElementById('bench-agents-pending'); if(pend) pend.innerHTML='';   // 这次开头会先恢复
   const btn=document.getElementById('bench-run-btn');
   if(btn){ btn.disabled=true; btn.innerHTML=icon('loader')+' 跑分中…'; }
@@ -3841,11 +3844,13 @@ function benchRun(){
       }
     },
     onEnd: function(){
-      // 没收到 done / error 流就断了 → 后端跑分线程还在跑，去拉历史（会显示「正在后台跑分」）
+      // 没收到 done / error 流就断了（含读到一半断网 / 电脑待机）→ 后端跑分线程还在跑。
+      // 去拉历史：还在跑就显示「正在后台跑分」、10 秒问一次；跑完了直接把这次的结果画出来
       if(!_benchState.running || _benchState.sid!==sid) return;
       clearTimeout(_benchState.cancelTimer);
       benchSetProgress(t('bench_stream_lost'), true);
       benchFinishRun(icon('play')+' 开始跑分');
+      _benchState.bgRunning=true; _benchState.bgLost=true; _benchState.bgSince=runStarted;
       benchLoadHistory(sid);
     },
     onError: function(msg, status){
@@ -3897,6 +3902,13 @@ function benchStreamSSE(url, opts){
             if(opts.onEvent) opts.onEvent(d);
           }
           return pump();
+        }, function(e){
+          // v1.4.39：读到一半断了（电脑待机 / 网络切换时 Chromium 报 "network error"）——
+          // 后端已经接下这次跑分、线程照跑，和「流结束了但没收到 done」是一回事，别报「连接失败」。
+          // （2026-12-13 真实情况：电脑 11:55 进待机，弹窗显示「连接失败：network error」，
+          //   其实后端 11:59 正常跑完存盘了。）主动取消照旧不出声；onEvent 自己抛的错不走这里。
+          if(e && e.name==='AbortError') throw e;
+          if(opts.onEnd) opts.onEnd(e);
         });
       }
       return pump();
@@ -4028,9 +4040,9 @@ async function benchLoadHistory(sid){
     // 拉 20 条：趋势图需要足够多的采样点才能看出波动（判断超售的关键）
     const r=await fetch(API_BASE+'/api/bench/'+encodeURIComponent(sid)+'/history?limit=20');
     const d=await r.json();
-    benchShowBg(sid, d.running||null);
-    benchShowAgentsPending(sid, d.agents_pending||null);
     const items=d.items||[];
+    benchShowBg(sid, d.running||null, items);
+    benchShowAgentsPending(sid, d.agents_pending||null);
     if(!items.length){ el.innerHTML=''; return; }
     el.innerHTML=`<div style="font-size:12px;font-weight:600;color:var(--text);margin-bottom:6px">${t('bench_history')}</div>`+
       items.map(it=>{
@@ -4051,7 +4063,15 @@ async function benchLoadHistory(sid){
     // 还在跑 / 中途断了 / 被取消的那几次只测了一部分，混进趋势会造出假的「波动」
     const trendItems=items.filter(it=>!['running','interrupted','cancelled'].includes(it.status));
     requestAnimationFrame(()=>benchDrawTrend(trendItems));
-  }catch(e){ /* 历史加载失败不影响主流程 */ }
+  }catch(e){
+    // 历史加载失败不影响主流程。正在等后台那次跑完的话（电脑刚从待机醒来，网络还没回来），过 10 秒再问
+    if(_benchState.bgRunning&&_benchState.sid===sid){
+      clearTimeout(_benchState.bgPoll);
+      _benchState.bgPoll=setTimeout(function(){
+        if(_benchState.bgRunning&&_benchState.sid===sid&&document.getElementById('bench-hist')) benchLoadHistory(sid);
+      }, 10000);
+    }
+  }
 }
 
 /* ---- 后台跑分（v1.4.37）：弹窗关掉再打开时，告诉用户那次还在跑，并且能取消 ---- */
@@ -4083,33 +4103,83 @@ async function benchResumeAgents(){
   if(el) el.innerHTML='<div class="bench-bg-run '+(ok?'ok':'warn')+'">'+icon(ok?'check-circle':'alert-triangle')+'<span class="bbr-text">'+escapeHtml(msg)+'</span></div>';
   if(window.lucide) lucide.createIcons();
 }
-function benchShowBg(sid, info){
+function benchShowBg(sid, info, items){
   if(_benchState.sid!==sid) return;
   const btn=document.getElementById('bench-run-btn');
   const body=document.getElementById('bench-body');
   clearTimeout(_benchState.bgPoll);
   if(info && !_benchState.running){
     const mins=Math.max(0,Math.round((Date.now()/1000-(info.started_at||0))/60));
+    // 进度流断了才进到这里的，说清楚为什么（不然用户以为跑分失败了）
+    const tip=_benchState.bgLost?t('bench_stream_lost'):t('bench_bg_tip');
     if(body) body.innerHTML=`<div class="bench-bg-run">${icon('loader')}
-      <span><b>${escapeHtml(t('bench_bg_running'))}</b>（${escapeHtml(info.profile||'')}${info.low_priority?' · '+escapeHtml(t('bench_lowprio_tag')):''} · ${mins} ${escapeHtml(t('bench_min'))}）：${escapeHtml(info.message||'')}<br>${escapeHtml(t('bench_bg_tip'))}</span>
+      <span><b>${escapeHtml(t('bench_bg_running'))}</b>（${escapeHtml(info.profile||'')}${info.low_priority?' · '+escapeHtml(t('bench_lowprio_tag')):''} · ${mins} ${escapeHtml(t('bench_min'))}）：${escapeHtml(info.message||'')}<br>${escapeHtml(tip)}</span>
       <span style="flex:1"></span>
       <button class="btn btn-sm" onclick="benchRefreshBg()">${icon('refresh-cw')} ${escapeHtml(t('bench_bg_refresh'))}</button>
       <button class="btn btn-sm" id="bench-bg-cancel" onclick="benchCancelBg()">${escapeHtml(t('bench_bg_cancel'))}</button></div>`;
     if(btn){ btn.disabled=true; btn.title=t('bench_busy'); }
     _benchState.bgRunning=true;
+    if(info.started_at) _benchState.bgSince=info.started_at;   // 后端记的开跑时刻，比本机时钟准
     if(window.lucide) lucide.createIcons();
     // 10 秒刷新一次；弹窗关了或换了服务器就自己停
     _benchState.bgPoll=setTimeout(function(){
       if(_benchState.bgRunning&&_benchState.sid===sid&&document.getElementById('bench-hist')) benchLoadHistory(sid);
     }, 10000);
   } else if(_benchState.bgRunning && !info){
-    _benchState.bgRunning=false;
+    _benchState.bgRunning=false; _benchState.bgLost=false;
     if(!_benchState.running){
       if(btn){ btn.disabled=false; btn.title=''; }
-      if(body) body.innerHTML=`<div class="bench-note">${icon('check-circle')} ${escapeHtml(t('bench_bg_done'))}</div>`;
-      if(window.lucide) lucide.createIcons();
+      // v1.4.39：后台那次跑完了 → 直接把它的结果画出来（和收到 done 时一样），不用再去下面历史里找
+      const it=benchFreshItem(items, _benchState.bgSince);
+      if(it){
+        const d=benchHistToDone(it);
+        _benchState.result=d;
+        benchRenderResult(d);
+      } else if(body){
+        body.innerHTML=`<div class="bench-note">${icon('check-circle')} ${escapeHtml(t('bench_bg_done'))}</div>`;
+        if(window.lucide) lucide.createIcons();
+      }
     }
   }
+}
+/* 历史里「刚跑完的那一条」：最新一条，而且是开跑之后才存的。
+   since 是开跑时刻（秒）；放宽 60 秒，网页和后端不在一台机器上（手机访问）时钟差一点也认得出。
+   一段都没测到的那次不会存盘，这时最新一条是更早的旧结果 → 返回 null，别拿旧的冒充 */
+function benchFreshItem(items, since){
+  const it=(items||[])[0];
+  if(!it || !since) return null;
+  return (it.saved_at||it.collected_at||0)>=since-60 ? it : null;
+}
+/* 历史里的一条 → benchRenderResult 认的形状（和后端 done 事件一样） */
+function benchHistToDone(it){
+  return {phase:'done', status:it.status, score:it.score||{},
+    result:{status:it.status, raw:it.raw||{}, latency_groups:it.latency_groups||{},
+      segments:it.segments||[], preflight:it.preflight||null, notes:it.notes||[], agents:it.agents||null,
+      collected_at:it.collected_at, profile:it.profile, low_priority:it.low_priority}};
+}
+/* 进度流断了以后等后台那次跑完（批量跑分用）：每隔几秒问一次历史，
+   跑完了交出这次的结果；没存下结果就报错；一直没跑完（默认 45 分钟）也报错 */
+function benchWaitBg(sid, since, opts){
+  opts=opts||{};
+  const every=opts.every||5000, limit=opts.limit||45*60*1000, t0=Date.now();
+  return new Promise(function(resolve, reject){
+    function again(){
+      if(Date.now()-t0>limit) reject(new Error(t('bench_stream_lost')));
+      else setTimeout(poll, every);
+    }
+    function poll(){
+      fetch(API_BASE+'/api/bench/'+encodeURIComponent(sid)+'/history?limit=1')
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+          if(d.running) return again();
+          const it=benchFreshItem(d.items, since);
+          if(it) resolve(benchHistToDone(it));
+          else reject(new Error(t('bench_bg_nodata')));
+        }, again)
+        .catch(reject);
+    }
+    poll();
+  });
 }
 function benchRefreshBg(){ if(_benchState.sid) benchLoadHistory(_benchState.sid); }
 function benchCancelBg(){
@@ -4240,7 +4310,11 @@ function benchPickSetMsg(text, kind){
 }
 // Promise 化的单次跑分（供批量串行调用）
 function benchRunOnce(sid, profile, lowPrio, pauseAgents){
+  const started=Date.now()/1000;
   return new Promise(function(resolve, reject){
+    let settled=false;
+    const ok=function(d){ settled=true; resolve(d); };
+    const bad=function(e){ settled=true; reject(e); };
     const url=API_BASE+'/api/bench/'+encodeURIComponent(sid)
       +'?profile='+encodeURIComponent(profile)
       +'&low_priority='+(lowPrio?'true':'false')
@@ -4248,12 +4322,13 @@ function benchRunOnce(sid, profile, lowPrio, pauseAgents){
     // ⚠️ 不能用 EventSource（只支持 GET，后端是 POST）→ 必须 fetch + 流式读
     benchStreamSSE(url, {
       onEvent: function(d){
-        if(d.phase==='done'){ resolve(d); }
-        else if(d.phase==='error'){ reject(new Error(d.message||'未知错误')); }
+        if(d.phase==='done'){ ok(d); }
+        else if(d.phase==='error'){ bad(new Error(d.message||'未知错误')); }
       },
-      onError: function(msg){ reject(new Error(msg||'连接失败')); },
-      // 没等到 done / error 流就断了：别让批量跑分永远挂着（已 resolve 的话这里是空操作）
-      onEnd: function(){ reject(new Error(t('bench_stream_lost'))); }
+      onError: function(msg){ bad(new Error(msg||'连接失败')); },
+      // 没等到 done / error 流就断了（电脑待机 / 网络切换）：后端那次照跑。v1.4.39 起等它跑完拿结果 ——
+      // 以前直接算失败、接着开下一台，结果两台同时压测，跑完的那台也被记成失败
+      onEnd: function(){ if(!settled) benchWaitBg(sid, started).then(ok, bad); }
     });
   });
 }

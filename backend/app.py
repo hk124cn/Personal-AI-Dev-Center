@@ -2131,12 +2131,13 @@ def _bench_running_info(server_id: str):
 
 
 def _bench_seg_brief(segments):
-    """历史列表里只带每段的状态和原因（前端画小标签用）。"""
+    """历史列表里只带每段的状态、原因和用时（前端画小标签；后台跑完直接画结果也用它）。"""
     out = []
     for s in segments or []:
         if isinstance(s, dict):
             out.append({"key": s.get("key"), "label": s.get("label"),
-                        "status": s.get("status"), "reason": s.get("reason")})
+                        "status": s.get("status"), "reason": s.get("reason"),
+                        "elapsed_sec": s.get("elapsed_sec")})
     return out
 
 
@@ -2413,6 +2414,11 @@ def bench_history(server_id: str, limit: int = 20):
             "score": scored,
             "raw": r.get("raw"),
             "latency_groups": r.get("latency_groups"),
+            # v1.4.39：进度流断了（电脑待机 / 网络切换）时，前端等后台跑完，直接拿最新一条画结果，
+            # 这几样要齐，才和收到 done 时画出来的一样（done 事件本来就整份发给前端，不算多露）
+            "preflight": r.get("preflight"),
+            "notes": r.get("notes") or [],
+            "agents": r.get("agents"),
         })
     return {"server_id": server_id, "items": items, "running": running,
             # 暂停了还没确认恢复的常驻 AI 助手；正在跑的那次跑完自己会恢复，不用提示
@@ -3235,6 +3241,14 @@ def kb_import(payload: dict):
 
 # ==================== Static Files ====================
 
+# 页面类响应一律 no-cache（v1.4.39）：浏览器每次都得先问后端「还是不是这一版」。
+# 不加的话 Chromium 会按 Last-Modified 自己估一个保质期，升级后窗口可能一直用缓存里的旧页面 ——
+# 2026-12-12 真实事故：后端已换成 v1.4.38，窗口跑的还是 v1.4.37 的页面，新功能全没生效。
+# （Starlette 0.38 的 FileResponse 不回 304，每次都是完整 200；本机 400 多 KB，无所谓。）
+# 升级前已经缓存下来的旧页面不带这个头，那一下靠 electron/main.js 加载时强制重新取。
+_NO_CACHE = {"Cache-Control": "no-cache"}
+
+
 # 提供前端 HTML
 @app.get("/")
 def serve_frontend():
@@ -3242,7 +3256,7 @@ def serve_frontend():
     if index.exists():
         # 显式声明 text/html，避免 PyInstaller/Windows 环境下 mimetypes 猜错，
         # 导致浏览器把 HTML 当纯文本（CSS）显示。
-        return FileResponse(str(index), media_type="text/html")
+        return FileResponse(str(index), media_type="text/html", headers=_NO_CACHE)
     raise HTTPException(status_code=404, detail="Frontend not found")
 
 
@@ -3266,7 +3280,7 @@ def serve_manifest():
         "icons": [
             {"src": icon, "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
         ],
-    }, media_type="application/manifest+json")
+    }, media_type="application/manifest+json", headers=_NO_CACHE)
 
 
 # ==================== Entry Point ====================

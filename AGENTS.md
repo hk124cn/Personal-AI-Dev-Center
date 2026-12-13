@@ -20,7 +20,7 @@
 定时同步调度 · VPS 跑分/采购评估 · 手机访问（Tailscale） · **AI 接入（外部 AI 自动登记项目）** ·
 配置备份与恢复。
 
-当前版本：**1.4.38**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
+当前版本：**1.4.39**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
 
 ---
 
@@ -113,7 +113,7 @@ python backend/test_cron_manager.py      # cron 后端单测
 
 ### 工具 `tools/`
 
-- `run_checks.py` —— **统一回归入口**（改完代码先跑它，见 §8）。当前 30 项。
+- `run_checks.py` —— **统一回归入口**（改完代码先跑它，见 §8）。当前 32 项。
 - `verify_build.py` —— 打包产物完整校验（真启动后端 exe 探 `/openapi.json`，当前 64 条路由）。
 - `swap_dist.py` —— **换包一条龙**（守卫 8765+进程名 → 改名 `dist`→`dist_prev_<旧版>`、
   `dist_new`→`dist` → 清旧包 → 自动调 `verify_build.py` 完整模式）。
@@ -129,8 +129,11 @@ python backend/test_cron_manager.py      # cron 后端单测
 - `test_ai_bridge.py` / `test_ai_bridge_ui.py` / `test_ai_bridge_confirm.py` /
   `test_ai_confirm_ui.py` / `test_ai_local_notoken.py` —— AI 接入全链路（令牌、幂等、预检勾选、备份、本地免令牌）。
 - `test_bench_score.py` / `test_bench_runner.py` / `test_bench_browser.py` / `test_bench_trend.py` /
-  `local_speedtest.py` —— 跑分模块。**都不碰真实服务器**：`bench_fake_ssh.py` 提供假 SSH 和假面板
+  `test_bench_stream.mjs` / `local_speedtest.py` —— 跑分模块。**都不碰真实服务器**：`bench_fake_ssh.py` 提供假 SSH 和假面板
   （`--serve 8790` 手工看界面）；`test_bench_browser.py --real` 才会 SSH 到真机器（先征得用户同意）。
+  `test_bench_stream.mjs` 专测进度流断线（读到一半断了不报「连接失败」、后台跑完直接出结果、批量等后台）。
+- `test_page_cache.py` —— 页面 / manifest 带 `Cache-Control: no-cache`、Electron 加载页面带 `pragma: no-cache`、
+  跑分历史带齐画结果要的字段（v1.4.39，起因是换包后窗口还在用缓存里的旧页面）。
 - `bench_wsl_e2e.py` —— 跑分远端 shell 的**真 Linux** 验证（本机 WSL 冒充 SSH，假 YABS，不访问外网）。
   改了 `bench.py` 里任何一段远端脚本都手动跑一次；不在 run_checks 里。
 - `bench_agents_wsl_e2e.py` —— 暂停 / 恢复常驻 AI 助手的**真 systemd / Docker** 验证（WSL 里建 `*devctest*` 假服务，
@@ -308,9 +311,9 @@ Chrome 无头参数（`shot_variants.py` 已内置）：
 python tools/run_checks.py
 ```
 
-依次跑（当前 **30 项**）：静态检查（`index.html` 结构/内联 JS 语法、`backend/*.py` 语法、
-保密自查、版本号一致）→ `test_syncbar.mjs` / `test_syncmerge.mjs` / `test_dash_ssh.mjs` →
-LLM 提速/降级 → 跑分（评分 / 分段执行器 / 浏览器端到端 / 趋势）→ 安全 R8/R9 + R6/R7/R10 → 弹窗草稿 → 本地项目 → 手机访问 →
+依次跑（当前 **32 项**）：静态检查（`index.html` 结构/内联 JS 语法、`backend/*.py` 语法、
+保密自查、版本号一致）→ `test_syncbar.mjs` / `test_syncmerge.mjs` / `test_dash_ssh.mjs` / `test_bench_stream.mjs` →
+LLM 提速/降级 → 跑分（评分 / 分段执行器 / 页面防缓存 / 浏览器端到端 / 趋势）→ 安全 R8/R9 + R6/R7/R10 → 弹窗草稿 → 本地项目 → 手机访问 →
 监控连接池 → AI 接入全套（后端、UI、预检勾选、备份恢复、本地免令牌）。
 最后汇总通过数。**改完代码先跑它，再谈打包。**
 
@@ -396,7 +399,7 @@ AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai
 
 ## 11. 当前状态速览
 
-- 版本：**1.4.38**（`package.json` 与 `index.html` 的 `APP_VERSION` 必须一致）
+- 版本：**1.4.39**（`package.json` 与 `index.html` 的 `APP_VERSION` 必须一致）
 - 安全加固 R1–R10 **全部完成**（后端绑 127.0.0.1、流式上传、命令注入防护、
   取消机制、PyInstaller 内置后端、原子写配置、知识库 XSS 消毒、子进程树清理…），
   详见 `docs/system-review.md`。
@@ -505,6 +508,26 @@ AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai
   ⑦ 测试：`test_bench_runner.py` 86 → 141 项（假 SSH 加 `FakeHost`：状态跟着服务器走、重连还在）；
   新增 `bench_agents_wsl_e2e.py`（WSL 真 systemd + Docker Desktop，73 项，手动）；`bench_fake_ssh.py --serve`
   多两台演示机（带常驻助手 / 恢复失败一次）。新增 1 条路由（64 条）。
+- v1.4.39：**页面不再用缓存里的旧版；跑分进度断线不再误报「连接失败」，后台跑完自动出结果**。起因：
+  一、12-12 换成 v1.4.38 后，窗口一直显示 v1.4.37 的页面（重启后日志里一条 `GET /` 都没有：`/` 原来只带 ETag /
+  Last-Modified、没有 Cache-Control，Chromium 按启发式保质期直接用了缓存），「暂停常驻助手」勾选框根本没出现；
+  二、12-13 跑完整档途中电脑进了待机，弹窗报「连接失败：network error」，其实后端线程照常跑完存盘了。
+  ① **页面防缓存**：`/` 和 `/manifest.webmanifest` 回 `Cache-Control: no-cache`（保留 ETag）；Electron 改成
+  `loadURL(BACKEND_URL, { extraHeaders: 'pragma: no-cache\n' })` —— 升级前缓存的旧页面没有 no-cache 头，
+  靠请求头绕过（Chromium 见到这个请求头就不用缓存）。Electron 33 实测：不带头第二次加载不回源；带头、或响应带
+  no-cache 都回源。Starlette 0.38 的 FileResponse 不回 304，每次整页 200，本机无所谓。
+  **以后换包后新功能没出现，先查日志里启动后有没有 `GET /`。**
+  ② **断线 ≠ 连接失败**：`benchStreamSSE` 里 `reader.read()` 中途被拒（不是 AbortError）走 `onEnd(err)`；
+  fetch 一开始就失败、非 200（含 409）、前端处理事件时抛错，仍走 `onError`。弹窗的 `onEnd` 提示「进度显示断了……
+  跑完自动保存」，转「正在后台跑分」（`_benchState.bgLost` 换提示文字），记下开跑时刻 `bgSince`。
+  ③ **后台跑完直接出结果**：`benchShowBg` 看到不再 running，就拿 history 第一条（`saved_at >= 开跑 - 60 秒`，
+  免得拿旧结果冒充），经 `benchHistToDone` 转成 done 的形状交给 `benchRenderResult`；没存下新结果就回落到
+  「结果见下方历史」。history 每条多带 `preflight` / `notes` / `agents`，分段多带 `elapsed_sec`（done 事件本来
+  就发给前端，不算多暴露）。`benchLoadHistory` 拉取失败时，后台在跑就 10 秒后重试。
+  ④ **批量跑分**：`benchRunOnce` 断线后用 `benchWaitBg` 每 5 秒问一次 history，等这台跑完拿结果（最多 45 分钟），
+  不再算失败，也不会和下一台同时跑；跑完没存下结果报「后台那次跑分结束了，但没有存下结果」。
+  ⑤ 测试：新增 `test_bench_stream.mjs`（33 项，从 index.html 抽真实函数；去掉修复会失败）、
+  `test_page_cache.py`（14 项）；run_checks 30 → 32 项。假面板里真切断进度流看过：转后台、跑完自动出结果。
 - 参考数据：15 个项目全量重算一次约 12.7 万 input + 3 万 output token（`$0.15/$0.6`
   档位约 ¥0.27），工具 `tools/estimate_llm_tokens.py`。
 - 未做（用户未要求）：文件管理 Web SFTP、Web SSH 终端、阈值告警、手机访问第二阶段。

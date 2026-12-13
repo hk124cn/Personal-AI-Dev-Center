@@ -4,7 +4,7 @@
 
 > A local multi-server / multi-project management panel — one console to rule all your development resources: servers, remote projects, AI agents, knowledge base, and personal assets.
 
-![Version](https://img.shields.io/badge/version-1.4.38-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![Stack](https://img.shields.io/badge/Electron%20%2B%20FastAPI%20%2B%20SPA-green)
+![Version](https://img.shields.io/badge/version-1.4.39-blue) ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey) ![Stack](https://img.shields.io/badge/Electron%20%2B%20FastAPI%20%2B%20SPA-green)
 
 ## Introduction
 
