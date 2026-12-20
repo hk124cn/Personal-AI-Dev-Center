@@ -40,6 +40,7 @@
      历史接口带齐画结果的字段）
   28. 本地内容扫描 tools/test_local_scan.py（L1 / 进度待办写回 / 只写非空 / 不碰 features / 备份）
   29. L2 AI 上报 tools/test_ai_l2.py（规范化 / features 保护 / 预检摘要 / 来源标记 / 服务器副本跳过）
+  30. 可解释状态 tools/test_explain.py（内存消歧 / swap / iowait / steal / 磁盘增速 / basis / 接口下发）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -277,6 +278,9 @@ def main():
         run_script('test_ai_l2',
                    [PY, os.path.join(TOOLS, 'test_ai_l2.py')],
                    'tools/test_ai_l2.py (L2 AI 上报 / 规范化 / features 保护 / 预检摘要 / 来源标记)')
+        run_script('test_explain',
+                   [PY, os.path.join(TOOLS, 'test_explain.py')],
+                   'tools/test_explain.py (可解释状态 / 内存消歧 / swap / iowait / 磁盘增速 / basis)')
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)

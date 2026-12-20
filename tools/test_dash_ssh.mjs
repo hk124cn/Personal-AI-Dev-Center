@@ -21,7 +21,8 @@ const grab = (name) => {
 
 const parts = [grab('dashSshBtn'), grab('renderDashMonRingGrid'), grab('renderDashMonBarList')];
 const stub = `const t=(k)=>k, icon=(n)=>'<i data-lucide="'+n+'"></i>', benchScoreBadge=()=>'',
-  escapeHtml=(s)=>String(s), statusText=(s)=>s, dotClass=(s)=>s, pctColor=()=>'#0f0';
+  escapeHtml=(s)=>String(s), statusText=(s)=>s, dotClass=(s)=>s, pctColor=()=>'#0f0',
+  explainChipHTML=()=>'';  // v1.4.42 新增：本用例只测 SSH 按钮，摘要不参与
   let state={servers:[], _mon:{}, dashMonMode:'ring'};`;
 const body = stub + '\n' + parts.join('\n') + `
 const srv={id:'gcp',name:'GCP',ip:'35.x.x.x',sshPort:22,sshUser:'qinwei129',sshKey:'/k/id',cpu:2,ram:1,region:'us',status:'online'};

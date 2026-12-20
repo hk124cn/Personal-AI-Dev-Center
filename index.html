@@ -806,6 +806,25 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 .dash-mon-mini-label{position:absolute;bottom:-2px;font-size:9px;color:var(--text-tertiary);background:var(--bg-card);padding:0 4px}
 .dash-mon-card .dmc-foot{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--text-tertiary);margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
 .dash-mon-card .dmc-foot b{color:var(--text);font-weight:600}
+/* 可解释状态（v1.4.42）：一行摘要，颜色走主题变量，浅色主题自动适配 */
+.explain-chip{display:flex;align-items:flex-start;gap:6px;font-size:11px;line-height:1.45;margin-top:8px;padding:7px 9px;border-radius:var(--radius-xs);background:var(--bg-elevated);border:1px solid var(--border)}
+.explain-chip .ex-mark{flex-shrink:0;font-weight:600}
+.explain-chip .ex-txt{min-width:0;color:var(--text-secondary)}
+.explain-chip .ex-txt b{color:var(--text);font-weight:600}
+.explain-chip.ex-ok{background:var(--green-muted);border-color:var(--green-border)}
+.explain-chip.ex-ok .ex-mark{color:var(--green)}
+.explain-chip.ex-info{background:var(--blue-muted);border-color:var(--blue-border)}
+.explain-chip.ex-info .ex-mark{color:var(--blue)}
+.explain-chip.ex-warn{background:var(--amber-muted);border-color:var(--amber-border)}
+.explain-chip.ex-warn .ex-mark{color:var(--amber)}
+.explain-chip.ex-bad{background:var(--red-muted);border-color:var(--red-border)}
+.explain-chip.ex-bad .ex-mark{color:var(--red)}
+.mon-explain{display:flex;flex-direction:column;gap:8px}
+.mon-explain .ex-finding{display:flex;flex-direction:column;gap:2px;padding:9px 11px;border-radius:var(--radius-sm);background:var(--bg-elevated);border:1px solid var(--border)}
+.mon-explain .ex-f-head{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;color:var(--text)}
+.mon-explain .ex-f-why{font-size:11.5px;color:var(--text-secondary);line-height:1.55}
+.mon-explain .ex-f-advice{font-size:11px;color:var(--text-tertiary);line-height:1.5}
+.mon-explain .ex-f-basis{font-size:10.5px;color:var(--text-tertiary);font-family:var(--mono);margin-top:3px}
 .dash-mon-row-list{display:flex;flex-direction:column;gap:10px;margin-top:14px}
 .dash-mon-row{background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;display:grid;grid-template-columns:200px 1fr auto;align-items:center;gap:18px;cursor:pointer;transition:border-color .15s var(--ease),box-shadow .15s var(--ease)}
 .dash-mon-row:hover{border-color:var(--accent);box-shadow:0 6px 18px rgba(0,0,0,.1)}
@@ -983,7 +1002,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.41';
+const APP_VERSION = '1.4.42';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -1974,6 +1993,28 @@ function viewDashboard(){
   <div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>${icon('folder-kanban')} ${t('panel_project_overview')}</h3><button class="btn btn-sm" onclick="navigate('projects')">${t('view_all')} ${icon('arrow-right')}</button></div><div class="panel-body">${state.projects.map(p=>{const srv=getServer(p.server);return`<div class="li" style="cursor:pointer" onclick="openProjectDetail('${p.id}')"><div class="li-icon" style="background:${p.status==='active'?'var(--green-muted)':p.status==='dev'?'var(--amber-muted)':'var(--blue-muted)'}"><div class="dot ${dotClass(p.status)}"></div></div><div class="li-body"><div class="li-title">${p.name}</div><div class="li-sub">${statusText(p.status)} · ${srv?srv.name:'-'}</div><div class="li-sub2">${syncBadgeHTML(p)} ${contentUpdateHTML(p)} ${progressBadgesHTML(p)}</div></div><div style="display:flex;align-items:center;gap:6px">${srv&&srv.sshUser?`<button class="btn btn-sm" onclick="event.stopPropagation();sshLogin('${srv.ip}',${srv.sshPort},'${srv.sshUser}','${srv.sshKey}')" title="${t('pd_ssh_login')}">${icon('terminal')} SSH</button>`:''}<div style="width:80px"><div class="progress"><div class="bar" style="width:${p.progress}%"></div></div><div style="font-size:10px;color:var(--text-tertiary);text-align:right;margin-top:2px">${p.progress}%</div></div></div></div>`}).join('')}</div></div>`}
 
 // ==================== DASHBOARD MONITOR ====================
+// 可解释状态（v1.4.42）：把后端 explain 结论渲染成一行摘要
+const EXPLAIN_LABEL={ok:'正常',info:'留意',warn:'注意',bad:'异常'};
+function explainChipHTML(ex,id){
+  if(!ex||!ex.level) return '';
+  const lv=EXPLAIN_LABEL[ex.level]||ex.level;
+  const title=escapeHtml(ex.title||'');
+  const why=escapeHtml(ex.why||'');
+  return `<div class="explain-chip ex-${escapeHtml(ex.level)}" id="explain-${id||''}" title="${why}">`+
+    `<span class="ex-mark">${icon(ex.level==='ok'?'check-circle':ex.level==='info'?'info':ex.level==='warn'?'alert-triangle':'alert-circle')} ${lv}</span>`+
+    `<span class="ex-txt"><b>${title}</b> · ${why}</span></div>`;
+}
+function explainChipUpdate(id,ex){
+  const el=document.getElementById('explain-'+id);
+  if(!el) return;
+  if(!ex||!ex.level){el.style.display='none';return;}
+  el.style.display='';
+  el.className='explain-chip ex-'+ex.level;
+  el.title=ex.why||'';
+  const lv=EXPLAIN_LABEL[ex.level]||ex.level;
+  el.innerHTML=`<span class="ex-mark">${icon(ex.level==='ok'?'check-circle':ex.level==='info'?'info':ex.level==='warn'?'alert-triangle':'alert-circle')} ${lv}</span>`+
+    `<span class="ex-txt"><b>${escapeHtml(ex.title||'')}</b> · ${escapeHtml(ex.why||'')}</span>`;
+}
 // 仪表盘监控卡上的 SSH 快捷按钮（服务器列表卡已有，这里补齐）
 // 父卡片有 onclick=openServerMonitor，必须 stopPropagation，否则点 SSH 会连带弹监控窗
 function dashSshBtn(s){
@@ -2012,6 +2053,7 @@ function renderDashMonRingGrid(){
         <span>${icon('activity')} 负载 <b id="dm-load-${s.id}">${d.load1==null?'—':d.load1}</b></span>
         <span id="dm-days-${s.id}">${days==null?'—':(days+'天在线')}</span>
       </div>
+      ${explainChipHTML(d.explain,'dm-'+s.id)}
     </div>`;
   }).join('')}</div>`;
 }
@@ -2049,6 +2091,7 @@ function renderDashMonBarList(){
         <span class="dmr-status tag ${s.status==='online'?'tag-green':'tag-blue'}">${statusText(s.status)}</span>
         <span class="dmr-days" id="dm-bar-days-${s.id}">${days==null?'—':(days+'天在线')}</span>
       </div>
+      <div style="grid-column:1/-1">${explainChipHTML(d.explain,'dm-'+s.id)}</div>
     </div>`;
   }).join('')}</div>`;
 }
@@ -2146,6 +2189,7 @@ function updateDashMonDOM(id,d){
   const bDiskVal=document.getElementById('dm-bar-disk-val-'+id); if(bDiskVal) bDiskVal.textContent=disk==null?'—':disk+'%';
   const bDiskTotal=document.getElementById('dm-bar-disk-total-'+id); if(bDiskTotal) bDiskTotal.textContent=(d.disk_used_gb!=null&&d.disk_total_gb!=null)?' · '+d.disk_used_gb+'G/'+d.disk_total_gb+'G':'';
   const bDays=document.getElementById('dm-bar-days-'+id); if(bDays) bDays.textContent=days==null?'—':(days+'天在线');
+  explainChipUpdate('dm-'+id,d.explain);
 }
 function initDashboardMonitor(){
   stopDashboardMonitor();
@@ -3612,6 +3656,7 @@ function monitorHTML(s){
         <div class="mon-sub" id="mon-load-sub" style="text-align:center"></div>
       </div>
     </div>
+    <div id="mon-explain" class="mon-explain"></div>
     <div class="mon-chart-card">
       <h4>${icon('line-chart')} 资源趋势</h4>
       <div class="mon-chart-sub" id="mon-chart-sub">等待采样…</div>
@@ -3636,6 +3681,22 @@ function monitorHTML(s){
   </div>`;
 }
 function setText(id,v){const el=document.getElementById(id); if(el) el.textContent=v;}
+// 可解释状态详情：把每条 finding 的归因/建议/依据摊开（v1.4.42）
+function renderMonExplain(ex){
+  const box=document.getElementById('mon-explain');
+  if(!box) return;
+  if(!ex||!Array.isArray(ex.findings)||!ex.findings.length){box.innerHTML='';return;}
+  const iconOf=l=>l==='ok'?'check-circle':l==='info'?'info':l==='warn'?'alert-triangle':'alert-circle';
+  box.innerHTML=ex.findings.map(f=>{
+    const basis=(f.basis||[]).map(b=>`${escapeHtml(b.label)} ${escapeHtml(b.text)}`).join(' · ');
+    return `<div class="ex-finding ex-${escapeHtml(f.level)}">`+
+      `<div class="ex-f-head">${icon(iconOf(f.level))} ${escapeHtml(f.title||'')}<span style="font-size:10px;color:var(--text-tertiary);font-weight:400">${EXPLAIN_LABEL[f.level]||f.level}</span></div>`+
+      `<div class="ex-f-why">${escapeHtml(f.why||'')}</div>`+
+      (f.advice?`<div class="ex-f-advice">建议：${escapeHtml(f.advice)}</div>`:'')+
+      (basis?`<div class="ex-f-basis">依据 · ${basis}</div>`:'')+
+    `</div>`;
+  }).join('');
+}
 // ==================== 计划任务 / Cron 管理 (docs/1panel-analysis.md §5.3.2) ====================
 function openServerCron(id){
   const s=getServer(id); if(!s) return;
@@ -4676,6 +4737,8 @@ async function pollMonitor(id){
       if(st!=null&&st>0) parts.push('宿主机抢占 '+st+'%');
       ce.textContent=parts.length?parts.join(' · '):'';
     }
+    // v1.4.42 可解释状态：每条发现带 why / advice / basis，一眼看清要不要管
+    renderMonExplain(d.explain);
     const mp=d.mem_percent??null;
     const mb=document.getElementById('mon-mem-bar'); if(mb){mb.style.width=(mp??0)+'%';mb.style.background=pctColor(mp);}
     setText('mon-mem-val', mp==null?'—':mp+'%');

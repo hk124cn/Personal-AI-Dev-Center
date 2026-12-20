@@ -2018,6 +2018,7 @@ def _collect_metrics(client):
         "status": "ok", "hostname": None, "kernel": None, "cpu_cores": None,
         "cpu_percent": None, "iowait_percent": None, "steal_percent": None,
         "mem_total_mb": None, "mem_used_mb": None, "mem_percent": None,
+        "swap_used_mb": None,   # v1.4.42：内存消歧用（swap 没动 = 多为缓存占用）
         "disk_total_gb": None, "disk_used_gb": None, "disk_percent": None,
         "load1": None, "load5": None, "load15": None,
         "net_rx_kbps": None, "net_tx_kbps": None, "uptime_seconds": None,
@@ -2053,6 +2054,10 @@ def _collect_metrics(client):
                 used = mt - ma
                 m["mem_used_mb"] = round(used / 1024)
                 m["mem_percent"] = round(used / mt * 100, 1)
+        # swap 已用（MB）：同一段 meminfo 里就有，零额外 SSH 开销。
+        # 内存占用高时靠它消歧——swap 没动就别急着报警（可解释状态 v1.4.42）。
+        from backend.explain import parse_swap
+        m["swap_used_mb"] = parse_swap(mi)
 
         df = sec.get("DF", "").split()
         if len(df) >= 5:
@@ -2100,6 +2105,8 @@ def _record_monitor_history(server_id: str, metrics: dict):
             "cpu_percent": metrics["cpu_percent"],
             "mem_percent": metrics.get("mem_percent"),
             "disk_percent": metrics.get("disk_percent"),
+            # v1.4.42：swap 累计值入历史，用于判断「还在不在涨」（区分历史残留 vs 正在交换）
+            "swap_used_mb": metrics.get("swap_used_mb"),
             # 采样时间戳：前端趋势图 X 轴需要显示「日期+时间」
             "ts": datetime.now().isoformat(timespec="seconds"),
         })
@@ -2132,6 +2139,8 @@ def monitor_server(server_id: str):
     metrics = _monitor_one(server)
     _record_monitor_history(server_id, metrics)
     metrics["history"] = _MONITOR_HISTORY.get(server_id, [])
+    from backend.explain import explain_metrics
+    metrics["explain"] = explain_metrics(metrics, metrics["history"])
     return metrics
 
 
@@ -2154,11 +2163,14 @@ def monitor_all():
                 by_id[s["id"]] = f.result()
             except Exception:
                 continue
+    from backend.explain import explain_metrics
     for s in servers:
         sid = s["id"]
         if sid in by_id:
             m = by_id[sid]
             _record_monitor_history(sid, m)
+            # 可解释状态：单台/批量接口同口径，卡片拿 explain 直接显示摘要
+            m["explain"] = explain_metrics(m, _MONITOR_HISTORY.get(sid, []))
             results[sid] = m
     return {"servers": results}
 
