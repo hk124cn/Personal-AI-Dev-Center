@@ -1996,7 +1996,8 @@ function viewDashboard(){
 // 可解释状态（v1.4.42）：把后端 explain 结论渲染成一行摘要
 const EXPLAIN_LABEL={ok:'正常',info:'留意',warn:'注意',bad:'异常'};
 function explainChipHTML(ex,id){
-  if(!ex||!ex.level) return '';
+  // 首屏 state._mon 为空时也要留占位节点，否则后续 updateDashMonDOM 找不到 id 更新
+  if(!ex||!ex.level) return `<div class="explain-chip ex-ok" id="explain-${id||''}" style="display:none"></div>`;
   const lv=EXPLAIN_LABEL[ex.level]||ex.level;
   const title=escapeHtml(ex.title||'');
   const why=escapeHtml(ex.why||'');

@@ -46,3 +46,9 @@ backend/data/
 # ===== OS =====
 .DS_Store
 Thumbs.db
+
+# ===== 临时截图 / 会话产物（截图含真实服务器 IP，绝不入库）=====
+.shot_*.png
+.shot_*.json
+.shot_*.html
+*.miora

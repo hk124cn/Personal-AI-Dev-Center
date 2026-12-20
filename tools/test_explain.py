@@ -150,6 +150,10 @@ def main():
     check("详情轮询填充 explain", "renderMonExplain(d.explain)" in html)
     check("颜色走 CSS 变量", ".explain-chip.ex-warn{background:var(--amber-muted)" in html)
     check("有 EXPLAIN_LABEL", "const EXPLAIN_LABEL" in html)
+    # 真机截图发现的 bug：首屏 state._mon 为空时若 explainChipHTML 返回空串，
+    # DOM 里没有占位节点，后续 updateDashMonDOM 就找不到 id 更新 → 摘要永远不显示。
+    check("首屏无数据也留占位节点",
+          'if(!ex||!ex.level) return `<div class="explain-chip ex-ok" id="explain-' in html)
     check("APP_VERSION 1.4.42", "const APP_VERSION = '1.4.42';" in html)
     pkg = json.loads(io.open(os.path.join(ROOT, "package.json"), encoding="utf-8").read())
     check("package 版本 1.4.42", pkg.get("version") == "1.4.42", pkg.get("version"))
