@@ -38,6 +38,8 @@
      批量跑分等后台跑完；从 index.html 抽真实函数）
   27. 页面防缓存 tools/test_page_cache.py（页面 / manifest 带 no-cache / Electron 加载强制取新页 /
      历史接口带齐画结果的字段）
+  28. 本地内容扫描 tools/test_local_scan.py（L1 / 进度待办写回 / 只写非空 / 不碰 features / 备份）
+  29. L2 AI 上报 tools/test_ai_l2.py（规范化 / features 保护 / 预检摘要 / 来源标记 / 服务器副本跳过）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -269,6 +271,12 @@ def main():
         run_script('test_ai_local_notoken',
                    [PY, os.path.join(TOOLS, 'test_ai_local_notoken.py')],
                    'tools/test_ai_local_notoken.py (本地直连免令牌 / 远程才要 / UI 简化)')
+        run_script('test_local_scan',
+                   [PY, os.path.join(TOOLS, 'test_local_scan.py')],
+                   'tools/test_local_scan.py (本地内容扫描 L1 / 只写非空 / 不碰 features / 备份)')
+        run_script('test_ai_l2',
+                   [PY, os.path.join(TOOLS, 'test_ai_l2.py')],
+                   'tools/test_ai_l2.py (L2 AI 上报 / 规范化 / features 保护 / 预检摘要 / 来源标记)')
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)

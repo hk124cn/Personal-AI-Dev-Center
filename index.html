@@ -783,6 +783,8 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 .ai-precheck-tbl .pc-name{font-weight:500}
 .ai-precheck-tbl .pc-path{font-family:var(--font-mono);font-size:11px;color:var(--text-tertiary);word-break:break-all}
 .ai-precheck-tbl .pc-reason{font-size:11px;color:var(--text-secondary);line-height:1.5;max-width:280px}
+.ai-l2-badge{display:inline-flex;align-items:center;gap:3px;margin-top:4px;padding:2px 6px;border-radius:4px;background:var(--bg-elevated,var(--bg-base));border:1px solid var(--border);font-size:10px;color:var(--text-tertiary)}
+.ai-l2-kept{color:var(--amber,#d97706)}
 .ai-status-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:10px;font-size:10px;white-space:nowrap}
 .ai-status-new{background:rgba(34,197,94,.12);color:#22c55e}
 .ai-status-already{background:rgba(59,130,246,.12);color:#3b82f6}
@@ -837,6 +839,20 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 }
 
 /* ===== 定时同步 ===== */
+.lscan-card{padding:14px 16px;margin-bottom:16px;border:1px solid var(--border);border-radius:var(--radius-lg,12px);background:var(--bg-elevated,var(--bg-base))}
+.lscan-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.lscan-icon{color:var(--accent,#3b82f6);flex-shrink:0;display:flex}
+.lscan-body{flex:1;min-width:200px}
+.lscan-title{font-size:13px;font-weight:600;color:var(--text)}
+.lscan-desc{font-size:11.5px;color:var(--text-tertiary);margin-top:3px;line-height:1.5}
+.lscan-hint{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text-tertiary);margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+.lscan-summary{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--text);margin-top:12px}
+.lscan-list{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+.lscan-row{display:flex;align-items:center;gap:12px;font-size:11.5px;padding:5px 10px;border-radius:6px;background:var(--bg-base,transparent)}
+.lscan-name{font-weight:600;color:var(--text);min-width:120px}
+.lscan-fields{color:var(--text-secondary)}
+.lscan-none{font-size:11.5px;color:var(--text-tertiary);margin-top:10px}
+.lscan-err{color:var(--red,#dc2626)}
 .dev-status-banner{display:flex;gap:12px;padding:14px 16px;margin-bottom:16px;border:1px solid var(--accent-border,var(--border));border-radius:var(--radius-lg,12px);background:var(--accent-muted,var(--overlay))}
 .last-sync-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;margin-bottom:16px;border:1px solid var(--border);border-radius:var(--radius-lg,12px);background:var(--bg-elevated,var(--bg-base))}
 .last-sync-bar .lsb-icon{color:var(--accent,#3b82f6);flex-shrink:0}
@@ -967,7 +983,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.39';
+const APP_VERSION = '1.4.41';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -1175,6 +1191,15 @@ const I18N = {
   sch_run_time:{zh:'执行时间',en:'Run at'},
   sch_sync_now:{zh:'立即同步',en:'Sync now'},
   sch_syncing:{zh:'同步中…',en:'Syncing…'},
+  lscan_title:{zh:'本地项目内容扫描',en:'Scan Local Projects'},
+  lscan_desc:{zh:'读取本地项目目录的 PROGRESS.md / TODO.md / README.md，把进度与待办自动写回面板（不动功能清单，写前自动备份）',en:'Read PROGRESS.md / TODO.md / README.md from local projects and write progress & todos back'},
+  lscan_btn:{zh:'扫描本地项目',en:'Scan local projects'},
+  lscan_scanning:{zh:'扫描中…',en:'Scanning…'},
+  lscan_hint:{zh:'只对已接入的本地项目生效；服务器项目仍走同步管道',en:'Only registered local projects; server projects still use sync'},
+  lscan_result:{zh:'扫描结果',en:'Scan result'},
+  lscan_project_unit:{zh:'个项目',en:'projects'},
+  lscan_updated:{zh:'已更新',en:'updated'},
+  lscan_nochange:{zh:'没有发现可更新的内容（项目目录里没有 PROGRESS/TODO/README，或内容未变化）',en:'Nothing to update (no PROGRESS/TODO/README or no changes)'},
   sch_sync_now_confirm:{zh:'立即同步一次（全量 + LLM 分析）？',en:'Sync now (all + LLM)?'},
   ls_bar_title:{zh:'最近同步',en:'Last sync'},
   ls_success:{zh:'成功',en:'ok'},
@@ -2771,10 +2796,19 @@ function aiPendingCardHTML(){
       const checked=it.key in state.aiChecked?!!state.aiChecked[it.key]:!!it.suggested;
       const canPick=it.suggested||it.status==='server_copy';
       const cls=AI_STATUS_LABEL[it.status]?'ai-status-'+it.status:'ai-status-invalid';
+      const l2=it.l2||{};
+      const bits=[];
+      if(l2.progress!=null) bits.push('进度 '+l2.progress+'%');
+      if(l2.todos) bits.push('待办 '+l2.todos);
+      if(l2.features){
+        bits.push(l2.features_kept?'功能清单保留(已手填)':'功能 '+l2.features);
+      }
+      if(l2.lastUpdate) bits.push('更新 '+l2.lastUpdate);
+      const l2Html=bits.length?`<div class="ai-l2-badge${l2.features_kept?' ai-l2-kept':''}">${icon('file-text')} ${escapeHtml(bits.join(' · '))}</div>`:'';
       return `<tr><td style="width:28px"><input type="checkbox" data-ai-key="${it.key}" ${checked?'checked':''} ${canPick?'':'disabled'} style="accent-color:var(--accent)"></td>`+
         `<td><span class="pc-name">${escapeHtml(it.name||'(未命名)')}</span><div class="pc-path">${escapeHtml(it.local_path||'')}</div></td>`+
         `<td><span class="ai-status-chip ${cls}">${AI_STATUS_LABEL[it.status]||it.status}</span>${it.existing_id?`<div class="pc-path">${escapeHtml(it.existing_id)}</div>`:''}</td>`+
-        `<td><div class="pc-reason">${escapeHtml(it.reason||'')}</div></td></tr>`;
+        `<td><div class="pc-reason">${escapeHtml(it.reason||'')}</div>${l2Html}</td></tr>`;
     }).join('');
     const picked=items.filter(it=>(it.key in state.aiChecked?!!state.aiChecked[it.key]:!!it.suggested)).length;
     body=`<div style="font-size:11px;color:var(--text-tertiary);margin-bottom:4px">预检时间 ${escapeHtml(p.created_at||'')} · 共 ${items.length} 项，默认建议 ${items.filter(i=>i.suggested).length} 项</div>`+
@@ -2919,11 +2953,19 @@ async function copyAIBridgePrompt(){
   const prompt=`你在帮我维护「Personal AI Dev Center」项目管理面板。请执行以下任务：\n\n`+
 `1. 扫描我指定的本地开发目录（可传入单个项目目录，或一个含多个子项目的大目录）。\n`+
 `2. 识别其中每个独立的开发项目：读取 README / package.json / requirements.txt / pyproject.toml 等，提取项目名、简介、技术栈、启动方式（EXE/BAT）。\n`+
+`   如果项目里有 PROGRESS.md / TODO.md / README.md，也顺带提取进度、待办、功能清单（见下面的可选字段）。\n`+
 `3. 把这些项目整理成 JSON，调用面板「预检」接口（只判断、不写入）：\n\n`+
 `   POST ${addr}/api/ai/check-projects\n`+
 authLine+
 `   Body: {"projects":[{"name":"项目名","local_path":"完整路径","desc":"简介","tech_stack":["技术"],"launch_exe":"可选","launch_bat":"可选"}]}\n\n`+
-`4. 接口会返回每个项目的判断（新项目 / 已接入 / 服务器本地副本 / 白名单外）并生成预检草案。`+
+`   每个项目还可带这些可选字段（有就读出来报上，没有就省略）：\n`+
+`   - progress: 进度百分比，数字或 "60%" 都行（0 表示未知，会忽略）\n`+
+`   - todos: 待办数组，如 ["做登录","修bug"] 或 [{"name":"做登录","done":false}]\n`+
+`   - features: 功能清单数组，如 ["登录","支付"] 或 [{"name":"登录","done":true}]\n`+
+`   - lastUpdate: 最后更新时间文本\n`+
+`   注意：功能清单(features)只在项目还没手填功能时才会写入，已有清单不会被覆盖。\n\n`+
+`4. 接口会返回每个项目的判断（新项目 / 已接入 / 服务器本地副本 / 白名单外）并生成预检草案，`+
+`   还会显示每个项目附带上报的进度/待办/功能摘要。`+
 `   **不要直接调用 ingest-projects 写入** —— 请告诉我结果，我会打开面板在「Agent 中心 → 接入预检」里勾选确认，`+
 `   点「确认写入」后才真正生效。\n`+
 `   面板只接受白名单目录内的项目（当前白名单：${roots}），且只写不删；每次写入前自动备份配置。\n\n`+
@@ -5563,7 +5605,53 @@ function viewSchedules(){
     </div></div>
   <div id="dev-status-banner"></div>
   ${renderLastSyncBar(state.lastSync)}
+  <div class="lscan-card">
+    <div class="lscan-head">
+      <div class="lscan-icon">${icon('folder-search')}</div>
+      <div class="lscan-body">
+        <div class="lscan-title">${t('lscan_title')}</div>
+        <div class="lscan-desc">${t('lscan_desc')}</div>
+      </div>
+      <button class="btn btn-sm btn-primary" id="lscan-btn" onclick="scanLocalProjects(this)">${icon('scan')} ${t('lscan_btn')}</button>
+    </div>
+    <div class="lscan-hint">${icon('info')} ${t('lscan_hint')}</div>
+    <div id="lscan-result"></div>
+  </div>
   <div id="schedules-list"><div class="empty" style="padding:28px">${icon('loader-2')}<p>${t('sch_loading')}</p></div></div>`;
+}
+
+// L1 本地内容扫描：调面板接口，展示每个项目更新了哪些字段
+async function scanLocalProjects(btn){
+  if(!btn || btn.disabled) return;
+  const old=btn.innerHTML;
+  btn.disabled=true; btn.innerHTML=icon('loader-2')+' '+t('lscan_scanning');
+  const box=document.getElementById('lscan-result');
+  try{
+    const res=await fetch(API_BASE+'/api/local-scan',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(60000)});
+    const data=await res.json().catch(()=>({}));
+    if(!res.ok) throw new Error(data.detail||'扫描失败');
+    if(box){
+      const ds=data.details||[];
+      let html=`<div class="lscan-summary">${icon('check-circle')} ${t('lscan_result')}：${data.scanned||0} ${t('lscan_project_unit')} · ${t('lscan_updated')} ${data.updated||0}${data.backup?(' · '+icon('archive')+' 已备份'):''}</div>`;
+      if(data.updated>0){
+        html+='<div class="lscan-list">'+ds.filter(d=>d.changed||d.error).map(d=>{
+          const f=(d.fields||[]).map(x=>({progress:t('progress_label')||'进度',todos:'待办',lastUpdate:'更新时间'}[x]||x)).join('、');
+          return `<div class="lscan-row"><span class="lscan-name">${escapeHtml(d.name||'?')}</span><span class="lscan-fields">${d.error?('<span class="lscan-err">'+escapeHtml(d.error)+'</span>'):escapeHtml(f)}</span></div>`;
+        }).join('')+'</div>';
+      }else{
+        html+=`<div class="lscan-none">${t('lscan_nochange')}</div>`;
+      }
+      box.innerHTML=html;
+    }
+    showToast(t('lscan_updated')+': '+(data.updated||0),'check-circle');
+    // 刷新项目数据让进度/待办立刻反映到卡片（后台轮询也做同样的事）
+    await fetchConfig(); await fetchAPIData();
+  }catch(e){
+    if(box) box.innerHTML=`<div class="lscan-none lscan-err">${escapeHtml(e.message||'扫描失败')}</div>`;
+    showToast(e.message||'扫描失败','alert-circle');
+  }finally{
+    if(btn){btn.disabled=false;btn.innerHTML=old;}
+  }
 }
 
 async function refreshSchedules(){

@@ -25,6 +25,7 @@ description: 扫描本地目录并把开发项目登记到 Personal AI Dev Cente
    - `README.md` / `README.txt` → 项目简介（取开头一两句）
    - 查找启动方式：`.exe` / `start.bat` / `run.bat` / `Makefile` 里的启动命令
    - 若目录内没有任何项目标志文件，跳过它（可能是普通文件夹）
+   - **顺带读内容文件（L2，可选）**：`PROGRESS.md` / `TODO.md` / `README.md` 里若有进度、待办、功能清单，一并提取上报（见下）
 3. **整理成 JSON**：每个项目一个对象：
    ```json
    {
@@ -33,11 +34,17 @@ description: 扫描本地目录并把开发项目登记到 Personal AI Dev Cente
      "desc": "一句话简介",
      "tech_stack": ["Python", "FastAPI"],
      "launch_exe": "可选，EXE 绝对路径",
-     "launch_bat": "可选，BAT 绝对路径"
+     "launch_bat": "可选，BAT 绝对路径",
+     "progress": "可选，60 或 \"60%\"",
+     "todos": "可选，[\"做登录\",\"修bug\"] 或 [{\"name\":\"做登录\",\"done\":false}]",
+     "features": "可选，[\"登录\",\"支付\"] 或 [{\"name\":\"登录\",\"done\":true}]",
+     "lastUpdate": "可选，最后更新时间文本"
    }
    ```
    - `local_path` **必须是绝对路径**（面板靠它做幂等匹配 + 白名单校验）
    - 字段留空表示不修改已有值，不要填空字符串去覆盖
+   - **L2 内容字段**：读得到就报，读不到就整个字段省略（别编造、别填空数组）。进度 0 视为未知会被忽略；`todos`/`features` 支持字符串数组，面板会自动规范化。这些字段同样只在用户勾选确认后写入，不直接落库。
+   - **features 特殊保护**：只有当项目还没手填功能清单时，AI 上报的 features 才会写入；已有清单绝不覆盖（历史脏数据教训）。不要试图绕过这个保护。
 4. **调用预检接口（只判断，不写入）**：
    ```
    POST http://127.0.0.1:8765/api/ai/check-projects
@@ -50,6 +57,7 @@ description: 扫描本地目录并把开发项目登记到 Personal AI Dev Cente
    - `already`：已接入本地项目，会更新填写的字段
    - `server_copy`：**已在服务器上接入、只是下载到本地开发**的项目 —— 不会重复建项，只在原服务器项目上补本地路径/启动方式，保留原来源与服务器关联
    - `out_of_whitelist` / `invalid`：跳过（不在白名单 / 缺字段）
+   返回项还带 `l2` 摘要（进度/待办数/功能数/更新时间），汇报时一并列出，让用户知道每项会附带写入什么内容；`features_kept: true` 表示功能清单会被保留（用户已手填）。
 
 5. **停下来让用户确认**：**不要直接调用 `ingest-projects` 写入**。把判断结果列成表汇报给用户，说明每项会被怎么处理，然后请他打开面板的 **Agent 中心 → 接入预检**，勾选要写入的项目并点「确认写入」。只有这一步才真正落库。
    - 面板侧调用 `POST /api/ai/commit`，body `{"keys": ["k0", "k1"]}`（keys 来自预检返回的 `item.key`）。

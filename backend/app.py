@@ -25,7 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
-from typing import Optional, List
+from typing import Optional, List, Any
 
 # 让 backend 作为正式包可导入（dev 下需把仓库根加入 sys.path；打包后 backend 已被收集）
 _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
@@ -130,6 +130,13 @@ class AIIngestProjectModel(BaseModel):
     launch_exe: str = ""
     launch_bat: str = ""
     url: str = ""
+    # L2（v1.4.41）：AI 可顺带上报进度/待办/功能/更新时间。
+    # 全部只写非空；features 仅在用户未手填（当前为空）时接受，绝不覆盖（见 ai_content.py）。
+    # todos/features 用 List[Any]：AI 常传字符串数组 ["登录"]，交给 ai_content 规范化，别在入口就 422。
+    progress: Any = 0            # 允许 "55%" 这类写法，交给 ai_content 规范化
+    todos: List[Any] = []
+    features: List[Any] = []
+    lastUpdate: str = ""
 
 
 class AIIngestRequest(BaseModel):
@@ -592,6 +599,39 @@ def _auto_backup_config():
         return ""
 
 
+def _apply_l2_content(target, item, is_new=False):
+    """L2：把 AI 上报的进度/待办/功能/更新时间写进项目 dict，返回实际写入的字段名列表。
+
+    规则（沿用只写不删哲学）：
+      - 只写非空：progress<=0、空数组、占位符全部忽略；
+      - features 高危：仅当目标当前为空（新建或用户未手填）时接受，绝不覆盖非空清单；
+      - lastUpdate 非空有效值覆盖（与 L1 对齐：用户已在预检里看到摘要并勾选确认）；
+      - 服务器副本由调用方跳过（绝不写内容字段）；
+      - 有实际写入时打 ai_content_at，与 L1 的 local_scanned_at 区分来源。
+    """
+    from backend.ai_content import normalize_reported
+    c = normalize_reported(item)
+    written = []
+    if c["progress"] is not None and c["progress"] != target.get("progress"):
+        target["progress"] = c["progress"]
+        written.append("progress")
+    if c["todos"] is not None and c["todos"] != target.get("todos"):
+        target["todos"] = c["todos"]
+        written.append("todos")
+    # features：只在用户未手填（当前为空）时接受 AI 上报，绝不覆盖（历史 292 条脏数据的教训）
+    if c["features"] is not None and not target.get("features"):
+        target["features"] = c["features"]
+        written.append("features")
+    elif c["features"] is not None and target.get("features"):
+        written.append("features_kept")
+    if c["lastUpdate"] and c["lastUpdate"] != target.get("lastUpdate"):
+        target["lastUpdate"] = c["lastUpdate"]
+        written.append("lastUpdate")
+    if any(w in ("progress", "todos", "features", "lastUpdate") for w in written):
+        target["ai_content_at"] = datetime.now().isoformat(timespec="seconds")
+    return written
+
+
 def _apply_ingest_items(config, items):
     """共享的幂等 upsert：check/commit/旧 ingest 都走这里，规则只有一份。"""
     projects = config.setdefault("projects", [])
@@ -604,6 +644,7 @@ def _apply_ingest_items(config, items):
 
     created, updated, skipped, detail = 0, 0, 0, []
     for raw in items:
+        l2_written = []  # 服务器副本/skipped 分支不写 L2，detail 里也不会带该字段
         item = raw if isinstance(raw, dict) else raw.dict()
         name = str(item.get("name") or "").strip()
         norm = _normalize_path(item.get("local_path"))
@@ -638,6 +679,7 @@ def _apply_ingest_items(config, items):
                     # AI 传空 = 不修改该字段，防止误清用户手填的内容
                     if val not in (None, "", []):
                         existing[key] = val
+                l2_written = _apply_l2_content(existing, item)
                 existing["agent"] = "ai"
                 existing["ai_updated_at"] = datetime.now().isoformat(timespec="seconds")
                 result = "updated"
@@ -654,13 +696,17 @@ def _apply_ingest_items(config, items):
                 "launch_bat": item.get("launch_bat", ""),
                 "ai_updated_at": datetime.now().isoformat(timespec="seconds"),
             }
+            l2_written = _apply_l2_content(new_p, item, is_new=True)
             projects.append(new_p)
             by_id[pid] = new_p
             by_path[norm] = new_p
             created += 1
             result = "created"
-        detail.append({"id": existing.get("id") if existing is not None else pid,
-                       "name": name, "path": item.get("local_path", ""), "result": result})
+        drow = {"id": existing.get("id") if existing is not None else pid,
+                "name": name, "path": item.get("local_path", ""), "result": result}
+        if l2_written:
+            drow["l2"] = l2_written
+        detail.append(drow)
     return created, updated, skipped, detail
 
 
@@ -677,7 +723,9 @@ def ai_check_projects(req: AIIngestRequest):
             by_path[n] = p
     roots = _ai_bridge_cfg()["allowed_roots"]
     payload_keys = ("id", "name", "local_path", "desc", "tech_stack", "status",
-                    "priority", "launch_exe", "launch_bat", "url")
+                    "priority", "launch_exe", "launch_bat", "url",
+                    # L2：内容字段随草案保存，勾选确认时才写入（防串改）
+                    "progress", "todos", "features", "lastUpdate")
     items = []
     for idx, raw in enumerate(req.projects):
         d = raw.dict()
@@ -704,6 +752,12 @@ def ai_check_projects(req: AIIngestRequest):
         base["reason"] = reason
         base["suggested"] = suggested
         base["existing_id"] = existing.get("id", "") if existing is not None else ""
+        # L2 摘要：让面板能提示「这项会附带写入进度/待办/功能」，features 非空项目标注保留
+        from backend.ai_content import normalize_reported, summary as _l2_summary
+        l2c = normalize_reported(d)
+        base["l2"] = _l2_summary(l2c)
+        if existing is not None and existing.get("features") and l2c["features"]:
+            base["l2"]["features_kept"] = True  # 用户已手填功能清单，AI 上报的会被忽略
         items.append(base)
     draft_time = datetime.now().isoformat(timespec="seconds")
     atomic_write_json(_pending_path(), {"created_at": draft_time, "items": items})
@@ -858,6 +912,41 @@ def sync_active_llm_config(config: dict) -> None:
             "api_key": previous.get("api_key", ""),
             "model": previous.get("model", "claude-3-5-sonnet-20241022"),
         }
+
+
+class LocalScanModel(BaseModel):
+    project_ids: List[str] = []   # 空 = 扫描全部本地项目
+
+
+@app.post("/api/local-scan")
+def local_scan_projects(body: LocalScanModel = LocalScanModel()):
+    """L1 本地内容扫描：读本地项目的 PROGRESS/TODO/ISSUES/README.md，
+    把进度/待办/更新时间写回 config。只写非空、不动 features、写前自动备份。
+    面板侧操作（非 AI 扫盘），走 remote_access 全局令牌即可，不占 AI 令牌体系。"""
+    from backend.local_scan import apply_scans
+    config = load_json(CONFIG_PATH) or {"servers": [], "projects": []}
+    roots = _ai_bridge_cfg()["allowed_roots"]
+    # 没配白名单时，退回用 config 里已有的 local_path 所在盘符，避免白名单为空导致全跳过
+    if not roots:
+        seen = set()
+        for p in config.get("projects", []):
+            lp = p.get("local_path") or ""
+            if lp and not p.get("server"):
+                seen.add(str(Path(lp).anchor))
+        roots = sorted(seen)
+    details = apply_scans(config, roots, body.project_ids or None)
+    changed = [d for d in details if d.get("changed")]
+    backup = ""
+    if changed:
+        backup = _auto_backup_config()
+        save_config(config)
+    return {
+        "success": True,
+        "scanned": len(details),
+        "updated": len(changed),
+        "backup": backup,
+        "details": details,
+    }
 
 
 # ==================== API Routes ====================
