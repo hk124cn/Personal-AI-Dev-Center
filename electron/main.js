@@ -9,9 +9,11 @@ const http = require('http');
 const pkg = require('../package.json');
 const APP_VERSION = (pkg && pkg.version) || '1.0.0';
 
-const PORT = 8765;
-const BACKEND_URL = `http://localhost:${PORT}`;
-const HEALTH_URL = `${BACKEND_URL}/api/health`;
+const DEFAULT_PORT = 8765;
+const PORT_MAX_TRY = 12; // 8765 被占时最多顺延到 8776
+let PORT = DEFAULT_PORT;
+let BACKEND_URL = `http://localhost:${PORT}`;
+let HEALTH_URL = `${BACKEND_URL}/api/health`;
 const MAX_WAIT_MS = 20000;
 const MAX_LOG_LINES = 5000;
 
@@ -110,38 +112,62 @@ function getResourceDir() {
 // 之前按镜像名 taskkill 清理旧实例反复翻车 —— 便携版下会误杀自己的父进程（启动器），
 // 连同自身一起带走，导致「双击便携包毫无反应」。杀进程逻辑全部移除，交给使用者处理。
 const APP_MAIN_IMAGE = 'Personal AI Dev Center.exe';
+const APP_BACKEND_IMAGE = 'devcenter-backend.exe';
 
-function isAnotherInstanceRunning() {
-  if (process.platform !== 'win32') return false;
+// 返回指定端口上 LISTENING 的 PID 集合（Windows 用 netstat）。
+function listenersOn(port) {
+  if (process.platform !== 'win32') return [];
   try {
-    const out = execSync('netstat -ano -p TCP | findstr ":8765"', {
+    const out = execSync(`netstat -ano -p TCP | findstr ":${port}"`, {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'ignore'],
     }).toString();
     const pids = new Set();
     out.split(/\r?\n/).forEach((line) => {
-      const m = line.trim().match(/:8765\b.*?LISTENING\s+(\d+)/i);
+      const m = line.trim().match(new RegExp(`:${port}\\b.*?LISTENING\\s+(\\d+)`, 'i'));
       if (m) pids.add(parseInt(m[1], 10));
     });
-    if (pids.size === 0) return false;
-    for (const pid of pids) {
-      if (!pid || pid === process.pid) continue;
-      // 端口被「本程序主进程」占用 -> 确认已有实例在跑
-      try {
-        const img = execSync(`tasklist /FI "PID eq ${pid}" /FO CSV /NH`, {
-          windowsHide: true,
-          stdio: ['ignore', 'pipe', 'ignore'],
-        }).toString();
-        if (img.includes(APP_MAIN_IMAGE)) return true;
-      } catch (e) {
-        // 进程已退出，忽略
-      }
-    }
-    // 端口被其它进程占用（极少见），也视为冲突，提示使用者排查
-    return true;
+    return [...pids].filter((p) => p && p !== process.pid);
   } catch (e) {
-    return false; // netstat 无结果 -> 端口空闲
+    return []; // findstr 无匹配 -> 端口空闲
   }
+}
+
+function imageNameOf(pid) {
+  try {
+    return execSync(`tasklist /FI "PID eq ${pid}" /FO CSV /NH`, {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).toString();
+  } catch (e) {
+    return '';
+  }
+}
+
+// v1.4.44：只有「本程序自己的进程」占端口才算已有实例。
+// 2026-12-21 真机踩坑：Claude 为「流量小网页」起了 python -m http.server 8765，
+// 旧逻辑把任何占 8765 的进程都当成本面板 -> 弹「已在运行」后退出，但根本没窗口，用户以为打不开。
+function isAnotherInstanceRunning() {
+  for (const pid of listenersOn(DEFAULT_PORT)) {
+    const img = imageNameOf(pid);
+    if (img.includes(APP_MAIN_IMAGE) || img.includes(APP_BACKEND_IMAGE)) return true;
+  }
+  return false;
+}
+
+// 8765 被别的程序占用时，顺延找第一个空闲端口（8766...）。全占满返回 DEFAULT_PORT 让后端自己报错。
+function pickPort() {
+  for (let p = DEFAULT_PORT; p < DEFAULT_PORT + PORT_MAX_TRY; p++) {
+    if (listenersOn(p).length === 0) return p;
+  }
+  return DEFAULT_PORT;
+}
+
+// 选定端口后刷新所有派生常量，后端、健康检查、窗口加载、错误提示都跟着走。
+function applyPort(port) {
+  PORT = port;
+  BACKEND_URL = `http://localhost:${PORT}`;
+  HEALTH_URL = `${BACKEND_URL}/api/health`;
 }
 
 function startBackend() {
@@ -166,6 +192,7 @@ function startBackend() {
       DEV_CENTER_RESOURCE_DIR: resourceDir,
       DEV_CENTER_DATA_DIR: dataDir,
       DEV_CENTER_APP_VERSION: APP_VERSION,
+      DEV_CENTER_PORT: String(PORT), // v1.4.44：8765 被占时后端跟着外壳用备用端口
       PYTHONIOENCODING: 'utf-8',
     };
   } else {
@@ -176,7 +203,7 @@ function startBackend() {
     addLog('info', `[Electron] Starting backend: python ${backendScript}`);
     command = 'python';
     args = [backendScript];
-    env = { ...process.env, DEV_CENTER_APP_VERSION: APP_VERSION, PYTHONIOENCODING: 'utf-8' };
+    env = { ...process.env, DEV_CENTER_APP_VERSION: APP_VERSION, DEV_CENTER_PORT: String(PORT), PYTHONIOENCODING: 'utf-8' };
   }
 
   backendProcess = spawn(command, args, {
@@ -263,7 +290,7 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
-    title: 'Personal AI Dev Center',
+    title: PORT !== DEFAULT_PORT ? `Personal AI Dev Center · 端口 ${PORT}` : 'Personal AI Dev Center',
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -406,11 +433,12 @@ const menuTemplate = [
 
 // --- App lifecycle ---
 
-// 启动前检查：已有实例在跑则提示使用者关闭、自己退出（绝不替他杀进程）
+// 启动前检查：只有「本程序自己的进程」占 8765 才提示已在运行（绝不替他杀进程）。
+// 别的程序占 8765（如 http.server）不再误报，自动顺延到备用端口，保证面板能打开。
 if (isAnotherInstanceRunning()) {
   dialog.showErrorBox(
     '已在运行 / Already Running',
-    'Personal AI Dev Center 已经在运行中（端口 8765 被占用）。\n\n' +
+    'Personal AI Dev Center 已经在运行中（8765 被本程序的后端占用）。\n\n' +
     '请先关闭已运行的实例，再重新打开本程序。\n\n' +
     '若端口被上一次残留的后端进程占用（无界面窗口），可在 PowerShell 执行：\n' +
     '    Stop-Process -Name "devcenter-backend" -Force\n' +
@@ -418,7 +446,7 @@ if (isAnotherInstanceRunning()) {
   );
   app.quit();
 } else {
-  // 单实例锁：再次兜底，防止极快连点产生多个窗口
+  // 单实例锁：防止极快连点产生多个窗口
   if (!app.requestSingleInstanceLock()) {
     app.quit();
   }
@@ -428,6 +456,14 @@ if (isAnotherInstanceRunning()) {
       mainWindow.focus();
     }
   });
+
+  // v1.4.44：8765 被其它程序占用时自动换备用端口（8766...），并在标题/日志标出。
+  const chosen = pickPort();
+  if (chosen !== DEFAULT_PORT) {
+    applyPort(chosen);
+    addLog('warn', `[Electron] 端口 ${DEFAULT_PORT} 被其它程序占用，自动改用 ${PORT}`);
+    console.log(`[Electron] Port ${DEFAULT_PORT} occupied by another program, using ${PORT}`);
+  }
 }
 
 app.on('ready', async () => {

@@ -547,6 +547,13 @@ AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai
   ≥90% 为 warn「内存紧张」；75~90% 且 swap 没涨为 warn「内存偏高」；60~75% 且 swap 没涨为 info「内存看着高」，
   并点明"swap 是历史换出的页"。三档标题/why 句式互不相同。前端级别词加 currentColor 边框徽章，与结论词分开。
   `tools/test_explain.py` 47 项，新增分层断言守住"低档不叫内存紧张"。详见 `docs/explain-status.md`。
+- v1.4.44：**端口占用不再误报「已在运行」** —— 真机踩坑：Claude 为「流量小网页」起了
+  `python -m http.server 8765`，旧 `isAnotherInstanceRunning()` 把任何占 8765 的进程都当本面板，
+  弹「已在运行」后退出，用户看不到窗口。修复：`main.js` 用 `listenersOn()`+`tasklist` 核对进程镜像名，
+  **只认本程序（`Personal AI Dev Center.exe` / `devcenter-backend.exe`）占 8765 才算已有实例**；
+  别的程序占用则 `pickPort()` 顺延到 8766… 并 `applyPort()` 刷新 URL/健康检查/标题（标题标出实际端口）。
+  后端 `app.py` 支持 `DEV_CENTER_PORT` 环境变量（默认 8765，非法值回落），CORS 放行动态端口。
+  `verify_build.py` 改用随机空闲端口探测，避开 8765 冲突。新测试 `tools/test_port_fallback.py`（24 项）。
 - 参考数据：15 个项目全量重算一次约 12.7 万 input + 3 万 output token（`$0.15/$0.6`
   档位约 ¥0.27），工具 `tools/estimate_llm_tokens.py`。
 - 未做（用户未要求）：文件管理 Web SFTP、Web SSH 终端、阈值告警、手机访问第二阶段。

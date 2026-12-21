@@ -41,6 +41,7 @@
   28. 本地内容扫描 tools/test_local_scan.py（L1 / 进度待办写回 / 只写非空 / 不碰 features / 备份）
   29. L2 AI 上报 tools/test_ai_l2.py（规范化 / features 保护 / 预检摘要 / 来源标记 / 服务器副本跳过）
   30. 可解释状态 tools/test_explain.py（内存消歧 / swap / iowait / steal / 磁盘增速 / basis / 接口下发）
+  31. 端口回退 tools/test_port_fallback.py（8765 被别的程序占用时自动换备用端口 / 精确识别本程序实例）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -281,6 +282,9 @@ def main():
         run_script('test_explain',
                    [PY, os.path.join(TOOLS, 'test_explain.py')],
                    'tools/test_explain.py (可解释状态 / 内存消歧 / swap / iowait / 磁盘增速 / basis)')
+        run_script('test_port_fallback',
+                   [PY, os.path.join(TOOLS, 'test_port_fallback.py')],
+                   'tools/test_port_fallback.py (端口被占自动换备用端口 / 精确识别本程序实例)')
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)

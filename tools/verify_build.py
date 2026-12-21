@@ -133,9 +133,18 @@ def verify_routes():
     if not os.path.isfile(exe):
         check("后端 exe 存在（路由探测）", False)
         return
+    # v1.4.44：8765 可能被别的程序（http.server 等）占用，校验器改用随机空闲端口，
+    # 通过 DEV_CENTER_PORT 传给 exe —— 既避开冲突，也顺带验证环境变量端口真的生效。
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    probe_port = s.getsockname()[1]
+    s.close()
+    env = dict(os.environ)
+    env["DEV_CENTER_PORT"] = str(probe_port)
     out = os.path.join(tempfile.gettempdir(), "devcenter_verify_boot.log")
     fh = io.open(out, "w", encoding="utf-8", errors="replace")
-    p = subprocess.Popen([exe], stdout=fh, stderr=subprocess.STDOUT, cwd=ROOT)
+    p = subprocess.Popen([exe], stdout=fh, stderr=subprocess.STDOUT, cwd=ROOT, env=env)
     spec = None
     try:
         import urllib.request
@@ -144,7 +153,7 @@ def verify_routes():
             if p.poll() is not None:
                 break
             try:
-                with urllib.request.urlopen("http://127.0.0.1:8765/openapi.json", timeout=3) as r:
+                with urllib.request.urlopen(f"http://127.0.0.1:{probe_port}/openapi.json", timeout=3) as r:
                     spec = json.loads(r.read().decode("utf-8"))
                     break
             except Exception:

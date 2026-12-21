@@ -45,12 +45,24 @@ if not CONFIG_PATH.exists():
 
 app = FastAPI(title="Personal AI Dev Center API", version=APP_VERSION)
 
-# CORS - 仅允许本机前端（同源 localhost / Electron app:// / 本地文件）调用，不再对全网开放
+# v1.4.44：端口可由外壳通过 DEV_CENTER_PORT 指定（8765 被别的程序占用时自动换备用端口）。
+# 默认仍是 8765 —— 独立启动、文档、手机访问口径不变。
+try:
+    APP_PORT = int(os.environ.get("DEV_CENTER_PORT", "8765"))
+except ValueError:
+    APP_PORT = 8765
+if not (1 <= APP_PORT <= 65535):
+    APP_PORT = 8765
+
+# CORS - 仅允许本机前端（同源 localhost / Electron app:// / 本地文件）调用，不再对全网开放。
+# 备用端口也放行（8765 被占时外壳会选 8766+，前端 location.origin 跟着变）。
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:8765",
         "http://127.0.0.1:8765",
+        f"http://localhost:{APP_PORT}",
+        f"http://127.0.0.1:{APP_PORT}",
         "app://.",
         "file://",
         "null",
@@ -3402,13 +3414,15 @@ if __name__ == "__main__":
     _refresh_remote_state(force=True)  # 带 _STARTUP_EXTERNAL 再算一次（触发旧令牌兜底语义）
     print("=" * 50)
     print("  Personal AI Dev Center API")
-    print("  http://localhost:8765")
+    print(f"  http://localhost:{APP_PORT}")
+    if APP_PORT != 8765:
+        print(f"  [port-fallback] 8765 被其它程序占用，已自动改用备用端口 {APP_PORT}")
     if _REMOTE_STATE["host"] != "127.0.0.1":
-        print(f"  [remote-access] 对外监听 {_REMOTE_STATE['host']}:8765（已启用令牌校验）")
-        print("  [remote-access] 手机经 Tailscale/局域网访问 http://<本机IP>:8765，首次输入访问令牌")
+        print(f"  [remote-access] 对外监听 {_REMOTE_STATE['host']}:{APP_PORT}（已启用令牌校验）")
+        print(f"  [remote-access] 手机经 Tailscale/局域网访问 http://<本机IP>:{APP_PORT}，首次输入访问令牌")
     print("=" * 50)
     # 上次跑分跑到一半面板被关了：把暂停着的常驻 AI 助手拉起来（没有这种情况就立刻结束）
     if _agents_ledger():
         threading.Thread(target=_agents_resume_pending, daemon=True).start()
     # 默认仅绑回环（避免暴露局域网/公网）；remote_access 启用后才对外绑 0.0.0.0（带令牌校验）
-    uvicorn.run(app, host=_REMOTE_STATE["host"], port=8765)
+    uvicorn.run(app, host=_REMOTE_STATE["host"], port=APP_PORT)

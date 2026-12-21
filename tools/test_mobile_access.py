@@ -187,7 +187,7 @@ def static_checks():
     chk('后端 PUT /api/remote-access', '@app.put("/api/remote-access")' in app_py)
     chk('后端默认只绑回环(未启用时)', 'host = "0.0.0.0" if want_external else "127.0.0.1"' in app_py)
     chk('后端空令牌拒绝对外绑定', '拒绝对外绑定' in app_py)
-    chk('启动时动态绑定 host', 'uvicorn.run(app, host=_REMOTE_STATE["host"], port=8765)' in app_py)
+    chk('启动时动态绑定 host', 'uvicorn.run(app, host=_REMOTE_STATE["host"], port=APP_PORT)' in app_py)
     chk('进程已外绑后旧令牌兜底', '_STARTUP_EXTERNAL' in app_py)
     chk('PWA manifest 路由', '@app.get("/manifest.webmanifest")' in app_py)
     chk('/api/config/full 返回 remote_access', 'result["remote_access"]' in app_py)

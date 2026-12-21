@@ -82,6 +82,8 @@ Personal AI Dev Center 是一个运行在本地的个人开发控制台。它把
 
 从 Releases 下载 `Personal-AI-Dev-Center.exe`，双击即用（portable，免安装，**无需安装 Python 环境**）。首次运行会自动把演示配置复制到 `%APPDATA%/Personal AI Dev Center/config.json`，之后改成你自己的服务器即可。
 
+> **端口 8765 被占用怎么办？**（v1.4.44）面板默认用 8765；若别的程序（如另一个本地网页服务的 `python -m http.server 8765`）占了它，面板会**自动改用 8766、8767…** 并在窗口标题标出实际端口，不会再弹「已在运行」却看不到窗口。只有本程序自己的进程占 8765 时才会提示「已在运行」。手机/Tailscale 访问请以窗口标题显示的端口为准。
+
 ### 方式二：源码运行
 
 ```bash
