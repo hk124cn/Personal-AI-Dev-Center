@@ -147,34 +147,72 @@ def explain_metrics(metrics: dict, history=None) -> dict:
                 [{"label": "iowait", "text": _fmt(iowait)},
                  {"label": "CPU 使用率", "text": _fmt(cpu)}]))
 
-        # 4) 内存：先消歧，再定级（swap 没动时高占用多为缓存，别吓人）
+        # 4) 内存：先消歧，再分级（v1.4.43：60% 和 90% 不能再压成同一句「内存紧张」）
         if mem is not None:
             swap_moved = swap_used is not None and swap_used > 0
             # swap 已用量是**累计状态**，不是实时压力：换出去的页可能长期不回收。
-            # 内存不高 + swap 还在涨 = 正在交换（危险）；内存不高 + swap 没涨 = 历史残留（info）。
-            if swap_moved and mem < 60 and (swap_growth is None or swap_growth <= 1):
+            # 只有「还在涨」才是实时压力信号；否则按内存占用本身分层，别把所有 swap 占用都叫紧张。
+            swap_growing = swap_growth is not None and swap_growth > 1
+            mtxt = _fmt(mem)
+            stxt = f"{round(swap_used)}MB" if swap_moved else "0MB"
+
+            if swap_growing:
+                # swap 正在涨 = 真正在交换，内存再低也要管；内存同时高就是 red alert
+                if mem >= 85:
+                    findings.append(_finding(
+                        "bad", "内存紧张",
+                        f"内存用了 {mtxt}，swap 涨到 {stxt} 且还在涨（{swap_growth}MB/小时）—— 这是真紧张，不是缓存。",
+                        "查大内存进程；先别急着加内存，看看是不是某个服务异常膨胀。",
+                        [{"label": "内存", "text": mtxt},
+                         {"label": "swap 已用", "text": stxt},
+                         {"label": "swap 增速", "text": f"{swap_growth}MB/小时"}]))
+                else:
+                    findings.append(_finding(
+                        "warn", "正在交换",
+                        f"内存只用了 {mtxt}，但 swap 以 {swap_growth}MB/小时 涨到 {stxt} —— 有进程在被换出，这是真紧张。",
+                        "查是谁在吃内存；swap 持续涨会拖慢整台机器。",
+                        [{"label": "内存", "text": mtxt},
+                         {"label": "swap 已用", "text": stxt},
+                         {"label": "swap 增速", "text": f"{swap_growth}MB/小时"}]))
+            elif mem >= 95:
+                findings.append(_finding(
+                    "bad", "内存紧张",
+                    f"内存用了 {mtxt}，已经快满了 —— 这是真紧张，不是缓存。",
+                    "立刻查大内存进程；必要时重启异常服务，别等 OOM。",
+                    [{"label": "内存", "text": mtxt},
+                     {"label": "swap 已用", "text": stxt}]))
+            elif mem >= 90:
+                findings.append(_finding(
+                    "warn", "内存紧张",
+                    f"内存用了 {mtxt}" + (f"，swap 也有 {stxt} 占用" if swap_moved else "，已经很高") + " —— 这是真紧张，不是缓存。",
+                    "查大内存进程；先别急着加内存，看看是不是某个服务异常膨胀。",
+                    [{"label": "内存", "text": mtxt},
+                     {"label": "swap 已用", "text": stxt}]))
+            elif mem >= 75 and swap_moved:
+                # 79% + 1533MB 这类：偏高但 swap 没在涨，黄色「注意」，和 90%+ 的真紧张区分开
+                findings.append(_finding(
+                    "warn", "内存偏高",
+                    f"内存用了 {mtxt}，swap 有 {stxt} 占用但没继续涨 —— 比纯缓存占用要多留意，但还不是正在交换。",
+                    "先观察 swap 会不会涨；涨了才是真紧张，到时候查大内存进程。",
+                    [{"label": "内存", "text": mtxt},
+                     {"label": "swap 已用（没在涨）", "text": stxt}]))
+            elif mem >= 60:
+                # 60~75% + swap 占用 → 蓝色「留意」，明确说 swap 是历史残留
+                tail = f"，swap 里的 {stxt} 是历史换出的页，没在涨" if swap_moved else "，但 swap 没动"
+                findings.append(_finding(
+                    "info", "内存看着高",
+                    f"内存用了 {mtxt}{tail} —— 多半是缓存占用，不是真紧张。",
+                    "通常不用管。真要确认就看 swap 有没有开始涨；swap 一动才是信号。",
+                    [{"label": "内存", "text": mtxt},
+                     {"label": "swap 已用", "text": f"{stxt}（没在涨）" if swap_moved else stxt}]))
+            elif swap_moved:
                 findings.append(_finding(
                     "info", "swap 有历史占用",
-                    f"swap 用了 {round(swap_used)}MB，但内存只用了 {_fmt(mem)} —— 现在内存是空的，多半是以前换出去的页还没收回来。",
+                    f"swap 用了 {stxt}，但内存只用了 {mtxt} —— 现在内存是空的，多半是以前换出去的页还没收回来。",
                     "看 swap 还在不在涨；不涨就不用管。真紧张是内存和 swap 一起高。",
-                    [{"label": "内存", "text": _fmt(mem)},
-                     {"label": "swap 已用（累计）", "text": f"{round(swap_used)}MB"}]))
-            elif mem >= 90 or swap_moved:
-                lv = "bad" if (mem >= 95 or swap_moved and mem >= 85) else "warn"
-                why = (f"内存用了 {_fmt(mem)}，而且 swap 已经动了 {round(swap_used)}MB —— 这是真紧张，不是缓存。"
-                       if swap_moved else f"内存用了 {_fmt(mem)}，已经很高。")
-                findings.append(_finding(
-                    lv, "内存紧张", why,
-                    "查大内存进程；先别急着加内存，看看是不是某个服务异常膨胀。",
-                    [{"label": "内存", "text": _fmt(mem)},
-                     {"label": "swap 已用", "text": f"{round(swap_used)}MB" if swap_moved else "0MB"}]))
-            elif mem >= 60:
-                findings.append(_finding(
-                    "info", "内存看着高", f"内存用了 {_fmt(mem)}，但 swap 没动 —— 多半是缓存占用，不是真紧张。",
-                    "通常不用管。真要确认就看 swap 有没有开始涨；swap 一动才是信号。",
-                    [{"label": "内存", "text": _fmt(mem)},
-                     {"label": "swap 已用", "text": f"{round(swap_used)}MB" if swap_used is not None else "未采集"}]))
-            # mem < 60 不单独出 finding，交给末尾兜底的「没事，不用管」统一表达
+                    [{"label": "内存", "text": mtxt},
+                     {"label": "swap 已用（累计）", "text": stxt}]))
+            # mem < 60 且 swap 没涨不单独出 finding，交给末尾兜底的「没事，不用管」统一表达
 
         # 5) 磁盘：看占用 + 历史增速，能预测就预测
         if disk is not None:

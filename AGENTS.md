@@ -542,6 +542,11 @@ AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai
   磁盘按 history 估增速预测何时满、采集失败标「联系不上」。单台与批量监控接口都下发 `explain`。
   前端环形卡/列表行加一行摘要（`.explain-chip`，颜色走 CSS 变量适配浅色主题），详情弹窗摊开每条 finding 的
   why/advice/basis。灵感来自 myvps.litneo.com 的 `why()`/`basis`，但剥掉拟人化外壳。
+- v1.4.43：**可解释状态文案分层** —— 真机截图暴露"三台 swap 占用的卡都写内存紧张、看不出严重程度"。
+  内存规则改为按区间 + swap 趋势分层：≥95% 或 swap 正在涨且 ≥85% 为 bad「内存紧张」；
+  ≥90% 为 warn「内存紧张」；75~90% 且 swap 没涨为 warn「内存偏高」；60~75% 且 swap 没涨为 info「内存看着高」，
+  并点明"swap 是历史换出的页"。三档标题/why 句式互不相同。前端级别词加 currentColor 边框徽章，与结论词分开。
+  `tools/test_explain.py` 47 项，新增分层断言守住"低档不叫内存紧张"。详见 `docs/explain-status.md`。
 - 参考数据：15 个项目全量重算一次约 12.7 万 input + 3 万 output token（`$0.15/$0.6`
   档位约 ¥0.27），工具 `tools/estimate_llm_tokens.py`。
 - 未做（用户未要求）：文件管理 Web SFTP、Web SSH 终端、阈值告警、手机访问第二阶段。

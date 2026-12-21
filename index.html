@@ -808,7 +808,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 .dash-mon-card .dmc-foot b{color:var(--text);font-weight:600}
 /* 可解释状态（v1.4.42）：一行摘要，颜色走主题变量，浅色主题自动适配 */
 .explain-chip{display:flex;align-items:flex-start;gap:6px;font-size:11px;line-height:1.45;margin-top:8px;padding:7px 9px;border-radius:var(--radius-xs);background:var(--bg-elevated);border:1px solid var(--border)}
-.explain-chip .ex-mark{flex-shrink:0;font-weight:600}
+.explain-chip .ex-mark{flex-shrink:0;font-weight:600;display:inline-flex;align-items:center;gap:3px;padding:0 5px;border:1px solid currentColor;border-radius:4px;line-height:1.6;white-space:nowrap}
 .explain-chip .ex-txt{min-width:0;color:var(--text-secondary)}
 .explain-chip .ex-txt b{color:var(--text);font-weight:600}
 .explain-chip.ex-ok{background:var(--green-muted);border-color:var(--green-border)}
@@ -1002,7 +1002,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.42';
+const APP_VERSION = '1.4.43';
 // ==================== THEMES ====================
 const themes = {
   violet: {

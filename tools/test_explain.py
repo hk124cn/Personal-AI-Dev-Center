@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""可解释状态回归（v1.4.42）。
+"""可解释状态回归（v1.4.43）。
 
 覆盖：
   1. 规则层纯函数：正常 / 内存消歧 / swap 真紧张 / iowait / steal / 磁盘涨 / 失联
@@ -8,7 +8,8 @@
   4. 采集端 parse_swap 解析 /proc/meminfo
   5. 两个监控接口（单台 / 批量）都下发 explain 字段
   6. 前端：环形卡/列表行摘要、详情弹窗 basis、局部更新、颜色走变量
-  7. 版本号 1.4.42
+  7. v1.4.43 文案分层：不同内存区间不再压成同一句「内存紧张」
+  8. 版本号 1.4.43
 
 接口测试用临时目录 monkeypatch CONFIG_PATH，不碰真实配置。
 用法：python tools/test_explain.py
@@ -49,11 +50,38 @@ def main():
     check("消歧说明 swap 没动", "swap 没动" in sing["why"], sing["why"])
     check("消歧结论不是缓存误报", "缓存" in sing["why"], sing["why"])
 
-    # swap 动了 -> 真紧张
-    swap = explain_metrics({"status": "ok", "mem_percent": 88, "swap_used_mb": 256,
+    # swap 动了 + 内存很高 -> 真紧张（v1.4.43：低内存+swap 不再一律叫紧张）
+    swap = explain_metrics({"status": "ok", "mem_percent": 92, "swap_used_mb": 256,
                             "cpu_percent": 10, "disk_percent": 50})
-    check("swap 动了 -> warn/bad", swap["level"] in ("warn", "bad"), swap["level"])
+    check("swap 动了+内存高 -> warn/bad", swap["level"] in ("warn", "bad"), swap["level"])
     check("swap 结论说明真紧张", "真紧张" in swap["why"], swap["why"])
+
+    # v1.4.43 新规则：截图里三台 swap 占用的卡，必须分层，不能再同一句「内存紧张」
+    mid = explain_metrics({"status": "ok", "mem_percent": 79.1, "swap_used_mb": 1533,
+                           "cpu_percent": 10, "disk_percent": 50})
+    check("79%+swap没涨 -> warn 内存偏高", mid["level"] == "warn" and mid["title"] == "内存偏高",
+          f'{mid["level"]}/{mid["title"]}')
+    check("内存偏高文案点明不是正在交换", "不是正在交换" in mid["why"], mid["why"])
+
+    low = explain_metrics({"status": "ok", "mem_percent": 61, "swap_used_mb": 1900,
+                           "cpu_percent": 10, "disk_percent": 50})
+    check("60~75%+swap没涨 -> info 内存看着高", low["level"] == "info" and low["title"] == "内存看着高",
+          f'{low["level"]}/{low["title"]}')
+    check("低档文案点明历史换出的页", "历史换出的页" in low["why"], low["why"])
+    check("三档标题不重复", len({swap["title"], mid["title"], low["title"]}) == 3,
+          str([swap["title"], mid["title"], low["title"]]))
+    check("低档不带『内存紧张』字眼", "内存紧张" not in low["why"] and "内存紧张" not in low["title"],
+          low["title"])
+
+    # 极高内存 / swap 正在涨 -> bad 红色
+    crit = explain_metrics({"status": "ok", "mem_percent": 96, "swap_used_mb": 0,
+                            "cpu_percent": 10, "disk_percent": 50})
+    check("96% -> bad 内存紧张", crit["level"] == "bad" and crit["title"] == "内存紧张", crit["level"])
+    now_b = datetime.now()
+    hist_b = [{"swap_used_mb": 100 + i * 20, "ts": (now_b - timedelta(hours=3 - i)).isoformat()} for i in range(4)]
+    swap_bad = explain_metrics({"status": "ok", "mem_percent": 88, "swap_used_mb": 200,
+                                "cpu_percent": 10, "disk_percent": 50}, history=hist_b)
+    check("swap涨+内存高 -> bad", swap_bad["level"] == "bad", swap_bad["level"])
 
     # 真实数据暴露的误判：内存不高 + swap 有占用 = 历史残留，不该报"紧张"
     stale = explain_metrics({"status": "ok", "mem_percent": 28, "swap_used_mb": 150,
@@ -154,9 +182,10 @@ def main():
     # DOM 里没有占位节点，后续 updateDashMonDOM 就找不到 id 更新 → 摘要永远不显示。
     check("首屏无数据也留占位节点",
           'if(!ex||!ex.level) return `<div class="explain-chip ex-ok" id="explain-' in html)
-    check("APP_VERSION 1.4.42", "const APP_VERSION = '1.4.42';" in html)
+    check("APP_VERSION 1.4.43", "const APP_VERSION = '1.4.43';" in html)
+    check("级别徽章可辨（边框）", "border:1px solid currentColor" in html)
     pkg = json.loads(io.open(os.path.join(ROOT, "package.json"), encoding="utf-8").read())
-    check("package 版本 1.4.42", pkg.get("version") == "1.4.42", pkg.get("version"))
+    check("package 版本 1.4.43", pkg.get("version") == "1.4.43", pkg.get("version"))
 
     ok_n = sum(1 for o, _ in results if o)
     print("\n".join(f"{'PASS' if o else 'FAIL'}  {m}" for o, m in results))
