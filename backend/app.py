@@ -2126,6 +2126,77 @@ def _record_monitor_history(server_id: str, metrics: dict):
             hist[:] = hist[-_MONITOR_HISTORY_MAX:]
 
 
+# ========== 阈值告警（v1.4.45）：持续超阈值才报，避免瞬时抖动误报 ==========
+_ALERT_SAMPLES = {}       # {sid: [{"ts", "findings"}, ...]} 内存采样窗口
+_ALERT_SAMPLES_MAX = 12
+
+
+def _alerts_path():
+    return Path(CONFIG_PATH).parent / "alerts.json"
+
+
+def _load_alert_state():
+    try:
+        p = _alerts_path()
+        if p.exists():
+            d = load_json(p)
+            if isinstance(d, dict):
+                return {"active": d.get("active") or {}, "recovered": d.get("recovered") or []}
+    except Exception:
+        pass
+    return {"active": {}, "recovered": []}
+
+
+def _save_alert_state(state: dict):
+    try:
+        atomic_write_json(_alerts_path(), {
+            "active": state.get("active") or {},
+            "recovered": state.get("recovered") or [],
+        })
+    except Exception:
+        pass  # 告警状态写失败不能影响监控主流程
+
+
+def _evaluate_alerts(results: dict, config: dict = None) -> dict:
+    """把本轮 explain.findings 计入采样窗口，评估持续超阈值告警并持久化。
+
+    results: {sid: metrics}（必须先算好 m["explain"]）
+    """
+    from backend.alert import evaluate_alerts
+    cfg = config or load_json(CONFIG_PATH) or {"servers": []}
+    names = {s.get("id"): s.get("name") for s in cfg.get("servers", []) if s.get("id")}
+    ts = datetime.now().isoformat(timespec="seconds")
+    for sid, m in results.items():
+        ex = m.get("explain") or {}
+        if not ex.get("findings"):
+            continue
+        samples = _ALERT_SAMPLES.setdefault(sid, [])
+        samples.append({"ts": ts, "findings": ex["findings"]})
+        if len(samples) > _ALERT_SAMPLES_MAX:
+            samples[:] = samples[-_ALERT_SAMPLES_MAX:]
+    prev = _load_alert_state()
+    res = evaluate_alerts(_ALERT_SAMPLES, active=prev["active"], server_names=names)
+    # 恢复记录累积保留最近 10 条，别在下一轮被空列表覆盖掉
+    seen = {(r.get("key"), r.get("resolved_at")) for r in res["recovered"]}
+    merged_rec = list(res["recovered"])
+    for r in (prev.get("recovered") or []):
+        k = (r.get("key"), r.get("resolved_at"))
+        if k not in seen:
+            merged_rec.append(r)
+            seen.add(k)
+    merged_rec = merged_rec[-10:]
+    _save_alert_state({"active": res["state"], "recovered": merged_rec})
+    return {"active": res["active"], "recovered": merged_rec}
+
+
+@app.get("/api/alerts")
+def get_alerts():
+    """读取当前活跃告警与最近恢复记录（只读，不触发 SSH 采集）"""
+    st = _load_alert_state()
+    from backend.alert import DEFAULT_RULES
+    return {"active": list(st["active"].values()), "recovered": st["recovered"], "rules": DEFAULT_RULES}
+
+
 def _monitor_one(server: dict) -> dict:
     """采集单台（走连接池）。出错时把池连接丢掉，下次采样自动重建。"""
     sid = server.get("id")
@@ -2153,6 +2224,7 @@ def monitor_server(server_id: str):
     metrics["history"] = _MONITOR_HISTORY.get(server_id, [])
     from backend.explain import explain_metrics
     metrics["explain"] = explain_metrics(metrics, metrics["history"])
+    _evaluate_alerts({server_id: metrics}, config)
     return metrics
 
 
@@ -2165,7 +2237,7 @@ def monitor_all():
     _monitor_pool_prune(servers)
     results = {}
     if not servers:
-        return {"servers": results}
+        return {"servers": results, "alerts": {"active": [], "recovered": []}}
     with ThreadPoolExecutor(max_workers=min(8, len(servers))) as ex:
         futures = [ex.submit(_monitor_one, s) for s in servers]
         # 按配置顺序回填，保证前端渲染稳定
@@ -2184,7 +2256,8 @@ def monitor_all():
             # 可解释状态：单台/批量接口同口径，卡片拿 explain 直接显示摘要
             m["explain"] = explain_metrics(m, _MONITOR_HISTORY.get(sid, []))
             results[sid] = m
-    return {"servers": results}
+    alerts = _evaluate_alerts(results, config)
+    return {"servers": results, "alerts": alerts}
 
 
 @app.get("/api/monitor/{server_id}/history")

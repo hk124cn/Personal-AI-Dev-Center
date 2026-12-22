@@ -114,9 +114,9 @@ def main():
     check("verify_build 传 DEV_CENTER_PORT", 'env["DEV_CENTER_PORT"] = str(probe_port)' in vb)
 
     # ---------- 7) 版本号 ----------
-    check("APP_VERSION 1.4.44", "const APP_VERSION = '1.4.44';" in html)
+    check("APP_VERSION 1.4.45", "const APP_VERSION = '1.4.45';" in html)
     pkg = json.loads(io.open(os.path.join(ROOT, "package.json"), encoding="utf-8").read())
-    check("package 版本 1.4.44", pkg.get("version") == "1.4.44", pkg.get("version"))
+    check("package 版本 1.4.45", pkg.get("version") == "1.4.45", pkg.get("version"))
 
     ok_n = sum(1 for o, _ in results if o)
     print("\n".join(f"{'PASS' if o else 'FAIL'}  {m}" for o, m in results))

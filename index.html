@@ -1002,7 +1002,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.44';
+const APP_VERSION = '1.4.45';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -1115,7 +1115,7 @@ function daysAgo(d){ return hoursAgo(d*24); }
 let todoIdCounter = 100;
 const state = {
   view:'dashboard', projectViewMode:'grouped', collapsedGroups:{}, alertsCollapsed:false, modal:null,
-  dashMonMode:'ring', dashMonLive:true, _mon:{}, schedules:[], benchScores:{},
+  dashMonMode:'ring', dashMonLive:true, _mon:{}, monAlerts:[], schedules:[], benchScores:{},
   aiBridge:{enabled:false, token:'', allowed_roots:[]},
   aiPending:{exists:false, created_at:'', items:[]}, aiChecked:{}, backups:[],
   servers:[
@@ -1880,7 +1880,26 @@ function getTrend(current,key){const h=getStatsHistory(),dates=Object.keys(h).so
 function trendHTML(tr){if(!tr)return'';const arrow=tr.dir==='up'?'arrow-up':tr.dir==='down'?'arrow-down':'minus';const sign=tr.dir==='up'?'+':tr.dir==='down'?'-':'';const text=tr.dir==='flat'?t('trend_no_change'):`${sign}${tr.pct}% ${t('trend_vs_yesterday')}`;return`<div class="stat-trend ${tr.dir}">${icon(arrow)} ${text}</div>`}
 
 // ==================== ALERTS ====================
-function computeAlerts(){const a=[];state.servers.filter(s=>s.id!=='future'&&s.status!=='planned').forEach(s=>{const d=daysUntil(s.expiry);if(d!==null&&d>0&&d<=30)a.push({level:d<=7?'high':'medium',icon:'clock',name:s.name,sub:`${d} ${t('alert_days_expire_tpl')}`,action:`openServerDetail('${s.id}')`})});state.projects.filter(p=>p.status==='active'||p.status==='dev').forEach(p=>{const dy=Math.floor((Date.now()-new Date(p.lastUpdate).getTime())/864e5);if(dy>=7)a.push({level:dy>=30?'high':'medium',icon:'alert-triangle',name:p.name,sub:`内容 ${dy} ${t('alert_days_no_update_tpl')}`,action:`openProjectDetail('${p.id}')`})});return a}
+function computeAlerts(){
+  const a=[];
+  // v1.4.45 监控阈值告警：后端已做「连续 N 次」判定，这里只负责呈现（bad→high，warn→medium）
+  (state.monAlerts||[]).forEach(x=>{
+    const dur=x.duration_min>0?`已持续 ${x.duration_min} 分钟`:'持续超阈值';
+    const why=(x.why||'').slice(0,48);
+    a.push({level:x.level==='bad'?'high':'medium', icon:x.level==='bad'?'alert-circle':'alert-triangle',
+      name:(x.server_name||x.server_id||'服务器')+' · '+escapeHtml(x.title||''),
+      sub:escapeHtml(dur+(why?' · '+why:'')), action:`openServerMonitor('${x.server_id}')`});
+  });
+  state.servers.filter(s=>s.id!=='future'&&s.status!=='planned').forEach(s=>{const d=daysUntil(s.expiry);if(d!==null&&d>0&&d<=30)a.push({level:d<=7?'high':'medium',icon:'clock',name:s.name,sub:`${d} ${t('alert_days_expire_tpl')}`,action:`openServerDetail('${s.id}')`})});
+  state.projects.filter(p=>p.status==='active'||p.status==='dev').forEach(p=>{const dy=Math.floor((Date.now()-new Date(p.lastUpdate).getTime())/864e5);if(dy>=7)a.push({level:dy>=30?'high':'medium',icon:'alert-triangle',name:p.name,sub:`内容 ${dy} ${t('alert_days_no_update_tpl')}`,action:`openProjectDetail('${p.id}')`})});
+  return a;
+}
+function updateSidebarAlerts(){
+  const el=document.getElementById('sidebar-alerts-wrap');
+  if(!el) return;
+  el.innerHTML=alertsHTML();
+  if(window.lucide) lucide.createIcons();
+}
 function toggleAlerts(){state.alertsCollapsed=!state.alertsCollapsed;saveUIState();render()}
 function alertsHTML(){const a=computeAlerts();if(!a.length)return'';const c=state.alertsCollapsed,hasHigh=a.some(x=>x.level==='high');return`<div class="sidebar-alerts"><div class="sidebar-alerts-head" onclick="toggleAlerts()"><div class="sidebar-alerts-chevron">${icon(c?'chevron-right':'chevron-down')}</div><span class="sidebar-alerts-title">${t('alert_title')}</span><span class="sidebar-alerts-count ${hasHigh?'high':''}">${a.length}</span></div>${c?'':`<div class="sidebar-alerts-items">${a.map(x=>`<div class="sidebar-alert-item ${x.level}" onclick="${x.action}"><div class="sidebar-alert-icon">${icon(x.icon)}</div><div class="sidebar-alert-text"><div class="sidebar-alert-name">${x.name}</div><div class="sidebar-alert-sub">${x.sub}</div></div></div>`).join('')}</div>`}</div>`}
 function dotClass(s){return{active:'dot-green dot-pulse',dev:'dot-amber',planned:'dot-blue',paused:'dot-gray',online:'dot-green dot-pulse',offline:'dot-gray'}[s]||'dot-gray'}
@@ -1943,7 +1962,7 @@ function render(){
 
 function sidebarHTML(){
   const items=[{v:'dashboard',icon:'layout-dashboard',label:t('nav_dashboard')},{v:'servers',icon:'server',label:t('nav_servers'),badge:state.servers.filter(s=>s.status==='online').length},{v:'projects',icon:'folder-kanban',label:t('nav_projects'),badge:state.projects.length},{v:'domains',icon:'globe',label:t('nav_domains'),badge:state.domains.length},{v:'assets',icon:'credit-card',label:t('nav_assets'),badge:state.assets.length},{v:'agents',icon:'bot',label:t('nav_agents')},{v:'knowledge',icon:'book-open',label:t('nav_knowledge')},{v:'schedules',icon:'clock',label:t('nav_schedules')},{v:'bench',icon:'gauge',label:t('nav_bench')}];
-  return`<aside class="sidebar"><div class="sidebar-header"><div class="logo"><div class="logo-mark">${icon('rocket')}</div><div><div class="logo-text">Dev Center</div><div class="logo-sub">Personal Console</div></div></div></div><nav class="sidebar-nav">${items.map(i=>`<div class="nav-item ${state.view===i.v?'active':''}" onclick="navigate('${i.v}')">${icon(i.icon)}<span>${i.label}</span>${i.badge?`<span class="badge">${i.badge}</span>`:''}</div>`).join('')}</nav>${alertsHTML()}<div class="sidebar-footer"><div class="user-row"><div class="avatar">D</div><div><div class="user-name">Developer</div><div class="user-role">${t('nav_role')}</div></div></div><div style="margin-top:8px;font-size:10px;color:var(--text-tertiary);letter-spacing:.5px">v${APP_VERSION}</div></div></aside>`}
+  return`<aside class="sidebar"><div class="sidebar-header"><div class="logo"><div class="logo-mark">${icon('rocket')}</div><div><div class="logo-text">Dev Center</div><div class="logo-sub">Personal Console</div></div></div></div><nav class="sidebar-nav">${items.map(i=>`<div class="nav-item ${state.view===i.v?'active':''}" onclick="navigate('${i.v}')">${icon(i.icon)}<span>${i.label}</span>${i.badge?`<span class="badge">${i.badge}</span>`:''}</div>`).join('')}</nav><div id="sidebar-alerts-wrap">${alertsHTML()}</div><div class="sidebar-footer"><div class="user-row"><div class="avatar">D</div><div><div class="user-name">Developer</div><div class="user-role">${t('nav_role')}</div></div></div><div style="margin-top:8px;font-size:10px;color:var(--text-tertiary);letter-spacing:.5px">v${APP_VERSION}</div></div></aside>`}
 
 function topbarHTML(){
   const titles={dashboard:[t('top_dashboard'),t('top_dashboard_sub')],servers:[t('top_servers'),state.servers.length+' '+t('top_servers_sub')],projects:[t('top_projects'),state.projects.length+' '+t('top_projects_sub')],domains:[t('top_domains'),state.domains.length+' '+t('top_domains_sub')],assets:[t('top_assets'),state.assets.length+' '+t('top_assets_sub')],agents:[t('top_agents'),state.agents.length+' '+t('top_agents_sub')],knowledge:[t('top_knowledge'),t('top_knowledge_sub')],schedules:[t('top_schedules'),t('top_schedules_sub')],bench:[t('bench_title'),t('bench_sub')]};
@@ -2166,6 +2185,9 @@ async function dashboardMonTick(){
       state._mon[id]=m;
       updateDashMonDOM(id,m);
     });
+    // v1.4.45 监控阈值告警：随 monitor-all 一起下发，局部更新侧栏告警区（不整页重绘）
+    state.monAlerts=(d&&d.alerts&&d.alerts.active)||[];
+    updateSidebarAlerts();
     const rf=document.getElementById('dash-mon-refresh');
     if(rf){rf.innerHTML=icon('check-circle')+' 更新于 '+new Date().toLocaleTimeString();}
   }catch(e){

@@ -554,8 +554,14 @@ AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai
   别的程序占用则 `pickPort()` 顺延到 8766… 并 `applyPort()` 刷新 URL/健康检查/标题（标题标出实际端口）。
   后端 `app.py` 支持 `DEV_CENTER_PORT` 环境变量（默认 8765，非法值回落），CORS 放行动态端口。
   `verify_build.py` 改用随机空闲端口探测，避开 8765 冲突。新测试 `tools/test_port_fallback.py`（24 项）。
+- v1.4.45：**阈值告警** —— 扩展侧栏「告警」区，把持续超阈值的监控异常和到期/久未更新并列。
+  新文件 `backend/alert.py`（纯函数 `evaluate_alerts()`，复用 `explain.py` 的 findings，不另立阈值）：
+  bad 连续 2 次、warn 连续 3 次才触发，info 不告警；带 `since`/`duration_min`/`basis`，恢复进 `recovered`。
+  `app.py` 维护 `_ALERT_SAMPLES` 采样窗口，状态持久化到 `data/alerts.json`（跟随 config 目录，重启不归零）；
+  `GET /api/alerts` 只读，`/api/monitor-all` 附带 `alerts` 随 10 秒轮询更新侧栏。前端 `computeAlerts()` 合并三类，
+  `updateSidebarAlerts()` 局部更新不打断弹窗。新测试 `tools/test_alerts.py`（33 项）。详见 `docs/alerts.md`。
 - 参考数据：15 个项目全量重算一次约 12.7 万 input + 3 万 output token（`$0.15/$0.6`
   档位约 ¥0.27），工具 `tools/estimate_llm_tokens.py`。
-- 未做（用户未要求）：文件管理 Web SFTP、Web SSH 终端、阈值告警、手机访问第二阶段。
+- 未做（用户未要求）：文件管理 Web SFTP、Web SSH 终端、手机访问第二阶段。
   GitHub push / Release 需用户明确指令（默认只本地 commit）。
 - 待办与历史：见 `.workbuddy/memory/` 下的日记与 `MEMORY.md`。

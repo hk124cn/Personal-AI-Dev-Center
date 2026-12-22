@@ -42,6 +42,8 @@
   29. L2 AI 上报 tools/test_ai_l2.py（规范化 / features 保护 / 预检摘要 / 来源标记 / 服务器副本跳过）
   30. 可解释状态 tools/test_explain.py（内存消歧 / swap / iowait / steal / 磁盘增速 / basis / 接口下发）
   31. 端口回退 tools/test_port_fallback.py（8765 被别的程序占用时自动换备用端口 / 精确识别本程序实例）
+  32. 阈值告警 tools/test_alerts.py（连续 N 次判定 / 恢复 / 持续时长 / 接口与持久化）
+  33. 告警前端 tools/test_alerts_ui.mjs（computeAlerts 真实函数 / 级别映射 / 点击跳转）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -285,6 +287,12 @@ def main():
         run_script('test_port_fallback',
                    [PY, os.path.join(TOOLS, 'test_port_fallback.py')],
                    'tools/test_port_fallback.py (端口被占自动换备用端口 / 精确识别本程序实例)')
+        run_script('test_alerts',
+                   [PY, os.path.join(TOOLS, 'test_alerts.py')],
+                   'tools/test_alerts.py (阈值告警 / 连续判定 / 恢复 / 接口与持久化)')
+        run_script('test_alerts_ui',
+                   [NODE, os.path.join(TOOLS, 'test_alerts_ui.mjs')],
+                   'tools/test_alerts_ui.mjs (computeAlerts 真实函数 / 级别映射 / 跳转)')
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)
