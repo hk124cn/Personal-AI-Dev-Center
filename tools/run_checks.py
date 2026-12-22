@@ -44,6 +44,7 @@
   31. 端口回退 tools/test_port_fallback.py（8765 被别的程序占用时自动换备用端口 / 精确识别本程序实例）
   32. 阈值告警 tools/test_alerts.py（连续 N 次判定 / 恢复 / 持续时长 / 接口与持久化）
   33. 告警前端 tools/test_alerts_ui.mjs（computeAlerts 真实函数 / 级别映射 / 点击跳转）
+  34. 访问地址 tools/test_access_info.py（/api/access-info / Tailscale IP 识别 / 端口回退 / 令牌提示）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -293,6 +294,9 @@ def main():
         run_script('test_alerts_ui',
                    [NODE, os.path.join(TOOLS, 'test_alerts_ui.mjs')],
                    'tools/test_alerts_ui.mjs (computeAlerts 真实函数 / 级别映射 / 跳转)')
+        run_script('test_access_info',
+                   [PY, os.path.join(TOOLS, 'test_access_info.py')],
+                   'tools/test_access_info.py (访问地址接口 / Tailscale IP / 端口回退 / 令牌提示)')
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)

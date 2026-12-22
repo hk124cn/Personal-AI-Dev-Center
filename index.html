@@ -1002,7 +1002,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.45';
+const APP_VERSION = '1.4.46';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -1639,6 +1639,16 @@ const I18N = {
   ra_gen:{zh:'随机生成令牌',en:'Generate token'},
   ra_save:{zh:'保存手机访问配置',en:'Save mobile access config'},
   ra_saved_restart:{zh:'已保存。对外监听需重启应用后生效。',en:'Saved. Restart the app to apply external binding.'},
+  ra_addr_title:{zh:'手机访问地址（点开或复制）',en:'Mobile access URLs (open or copy)'},
+  ra_addr_loading:{zh:'正在读取本机访问地址…',en:'Reading local access addresses…'},
+  ra_addr_none:{zh:'没读到局域网 IP：确认已装 Tailscale 并登录',en:'No LAN IP found: check Tailscale is installed and signed in'},
+  ra_addr_hint:{zh:'手机需装 Tailscale 并登录同一账号，再打开 Tailscale 地址。若 8765 被占，以这里显示的实际端口为准。',en:'Sign in to Tailscale on your phone with the same account, then open the Tailscale URL. If 8765 is occupied, use the actual port shown here.'},
+  ra_copy_addr:{zh:'复制地址',en:'Copy URL'},
+  ra_copied:{zh:'地址已复制',en:'URL copied'},
+  ra_addr_fail:{zh:'读取访问地址失败',en:'Failed to read access addresses'},
+  ra_port_fallback:{zh:'注意：默认端口',en:'Note: default port'},
+  token_gate_changed:{zh:'如果桌面上改过令牌，这里可能还是旧的。',en:'If the token was changed on desktop, this may be outdated.'},
+  token_gate_clear:{zh:'清除本机令牌重输',en:'Clear saved token and retry'},
   ra_need_token:{zh:'启用远程访问必须先设置访问令牌',en:'Token is required to enable remote access'},
   sync_batches_unit:{zh:'批',en:'batches'},
   sync_batch_n:{zh:'第',en:'batch'},
@@ -5261,10 +5271,45 @@ function openAboutModal() {
         </div>
         <button class="btn btn-sm btn-primary" onclick="saveRemoteAccess()">${icon('save')} ${t('ra_save')}</button>
         <p id="ra-saved-tip" style="font-size:12px;color:var(--green);margin-top:8px;display:none">${t('ra_saved_restart')}</p>
+        <div id="ra-access-info" style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px">
+          <div style="font-size:11px;color:var(--text-tertiary)">${icon('loader-2')} ${t('ra_addr_loading')}</div>
+        </div>
       </div>
     </div>`
   };
   render();
+  loadAccessInfo();
+}
+
+// v1.4.46：拉实际访问端口 + 本机候选 IP，填进「关于 → 手机访问」卡。
+// 端口回退（8765 被占→8766）时手机必须按实际端口访问，这里直接给可点开的 URL。
+async function loadAccessInfo() {
+  const box = document.getElementById('ra-access-info');
+  if (!box) return;
+  try {
+    const res = await fetch(API_BASE + '/api/access-info', { signal: AbortSignal.timeout(3000) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json();
+    const rows = (d.candidates || []).map(c =>
+      `<div style="display:flex;align-items:center;gap:6px;margin-top:6px">
+        <span class="tag ${c.kind === 'tailscale' ? 'tag-blue' : 'tag-neutral'}" style="font-size:10px">${escapeHtml(c.label)}</span>
+        <a href="${escapeHtml(c.url)}" target="_blank" rel="noopener" style="font-size:11px;color:var(--accent);text-decoration:none;word-break:break-all">${escapeHtml(c.url)}</a>
+        <button class="btn-icon" style="width:22px;height:22px" title="${t('ra_copy_addr')}"
+          onclick="copyAccessUrl('${escapeHtml(c.url)}')">${icon('copy')}</button>
+      </div>`).join('');
+    box.innerHTML =
+      `<div style="font-size:12px;font-weight:600;margin-bottom:4px">${t('ra_addr_title')}</div>` +
+      (d.port_fallback
+        ? `<div style="font-size:11px;color:var(--amber);margin-bottom:6px">${t('ra_port_fallback')} ${d.default_port} → ${d.port}</div>` : '') +
+      (rows || `<div style="font-size:11px;color:var(--text-tertiary)">${t('ra_addr_none')}</div>`) +
+      `<div style="font-size:10px;color:var(--text-tertiary);line-height:1.6;margin-top:8px">${t('ra_addr_hint')}</div>`;
+  } catch (e) {
+    box.innerHTML = `<div style="font-size:11px;color:var(--text-tertiary)">${t('ra_addr_fail')}：${escapeHtml(e.message)}</div>`;
+  }
+}
+function copyAccessUrl(url) {
+  try { navigator.clipboard.writeText(url); showToast('✓ ' + t('ra_copied'), 'check-circle'); }
+  catch (e) { showToast(url, 'info'); }
 }
 
 function genRemoteToken() {
@@ -6211,6 +6256,10 @@ function showTokenGate() {
       <input type="password" id="dc-token-input" class="form-input" placeholder="${t('token_gate_placeholder')}"
         style="width:100%;margin:12px 0" autocomplete="off">
       <button class="btn btn-primary" style="width:100%" onclick="saveDcToken()">${t('token_gate_save')}</button>
+      <div style="font-size:11px;color:var(--text-tertiary);line-height:1.6;margin-top:12px">
+        ${t('token_gate_changed')}
+        <a href="javascript:void(0)" onclick="clearDcToken()" style="color:var(--accent);text-decoration:none">${t('token_gate_clear')}</a>
+      </div>
     </div>`;
   el.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.62);display:flex;align-items:center;justify-content:center;';
   const box = el.querySelector('.token-gate-box');

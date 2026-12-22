@@ -2805,6 +2805,77 @@ def get_full_config():
     return result
 
 
+@app.get("/api/access-info")
+def access_info():
+    """手机访问地址自检（v1.4.46）：返回实际端口 + 本机候选 IP + 可直接打开的 URL。
+
+    只读、不含令牌。端口回退（8765 被占 → 8766）后，手机必须按实际端口访问，
+    这个接口把「该输哪个地址」直接告诉用户，避免桌面开了却连不上。
+    """
+    import ipaddress
+    ra = _refresh_remote_state()
+    port = APP_PORT
+    enabled = bool(ra.get("token")) and ra.get("host") != "127.0.0.1"
+
+    ips = []
+    try:
+        hostname = socket.gethostname()
+        # getaddrinfo 拿全部网卡 IPv4（含 Tailscale 的 100.x.y.z）
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and ip not in ips and not ip.startswith("127."):
+                ips.append(ip)
+    except Exception:
+        pass
+    # 兜底：UDP connect 探出口网卡（不真发包）
+    if not ips:
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            s.close()
+            if ip and not ip.startswith("127."):
+                ips.append(ip)
+        except Exception:
+            pass
+
+    def classify(ip):
+        try:
+            a = ipaddress.ip_address(ip)
+        except ValueError:
+            return "other"
+        if a in ipaddress.ip_network("100.64.0.0/10"):
+            return "tailscale"      # Tailscale CGNAT 段
+        # 172.16~31 里的 Docker / WSL / Hyper-V 虚拟网卡很常见，手机连不上。
+        # 真机验证见过 172.17.64.1 / 172.18.0.1 被误列为「局域网」，降级为「其它网络」排后面。
+        if a in ipaddress.ip_network("172.16.0.0/12"):
+            return "other"
+        if a.is_private:
+            return "lan"
+        return "other"
+
+    candidates = []
+    for ip in ips:
+        kind = classify(ip)
+        candidates.append({
+            "ip": ip, "kind": kind,
+            "url": f"http://{ip}:{port}",
+            "label": {"tailscale": "Tailscale", "lan": "局域网", "other": "其它网络"}[kind],
+        })
+    # Tailscale 优先、局域网次之
+    order = {"tailscale": 0, "lan": 1, "other": 2}
+    candidates.sort(key=lambda c: order.get(c["kind"], 9))
+    return {
+        "port": port,
+        "default_port": 8765,
+        "port_fallback": port != 8765,
+        "remote_enabled": enabled,
+        "bind": ra.get("host"),
+        "candidates": candidates,
+        "recommended": candidates[0]["url"] if candidates else "",
+    }
+
+
 @app.post("/api/servers")
 def add_server(server: ServerModel):
     config = load_json(CONFIG_PATH) or {"servers": [], "projects": []}

@@ -560,6 +560,10 @@ AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai
   `app.py` 维护 `_ALERT_SAMPLES` 采样窗口，状态持久化到 `data/alerts.json`（跟随 config 目录，重启不归零）；
   `GET /api/alerts` 只读，`/api/monitor-all` 附带 `alerts` 随 10 秒轮询更新侧栏。前端 `computeAlerts()` 合并三类，
   `updateSidebarAlerts()` 局部更新不打断弹窗。新测试 `tools/test_alerts.py`（33 项）。详见 `docs/alerts.md`。
+- v1.4.46：**手机访问小收尾** —— 新只读接口 `GET /api/access-info` 返回实际端口 + 本机候选 IP
+  （Tailscale `100.64.0.0/10` 优先、局域网次之），拼出手机可点开/复制的 URL；端口回退时明确提示用实际端口。
+  「关于 → 手机访问」卡异步填充地址区块；令牌浮层加「令牌可能已更换 / 清除本机令牌重输」入口
+  （桌面改令牌后手机不用再清站点数据）。新测试 `tools/test_access_info.py`（34 项）。
 - 参考数据：15 个项目全量重算一次约 12.7 万 input + 3 万 output token（`$0.15/$0.6`
   档位约 ¥0.27），工具 `tools/estimate_llm_tokens.py`。
 - 未做（用户未要求）：文件管理 Web SFTP、Web SSH 终端、手机访问第二阶段。
