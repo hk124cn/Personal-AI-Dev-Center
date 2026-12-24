@@ -182,10 +182,10 @@ def main():
     # DOM 里没有占位节点，后续 updateDashMonDOM 就找不到 id 更新 → 摘要永远不显示。
     check("首屏无数据也留占位节点",
           'if(!ex||!ex.level) return `<div class="explain-chip ex-ok" id="explain-' in html)
-    check("APP_VERSION 1.4.46", "const APP_VERSION = '1.4.46';" in html)
+    check("APP_VERSION 1.4.47", "const APP_VERSION = '1.4.47';" in html)
     check("级别徽章可辨（边框）", "border:1px solid currentColor" in html)
     pkg = json.loads(io.open(os.path.join(ROOT, "package.json"), encoding="utf-8").read())
-    check("package 版本 1.4.46", pkg.get("version") == "1.4.46", pkg.get("version"))
+    check("package 版本 1.4.47", pkg.get("version") == "1.4.47", pkg.get("version"))
 
     ok_n = sum(1 for o, _ in results if o)
     print("\n".join(f"{'PASS' if o else 'FAIL'}  {m}" for o, m in results))

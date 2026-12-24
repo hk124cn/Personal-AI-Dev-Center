@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""手机访问小收尾回归（v1.4.46）。
+"""手机访问小收尾回归（v1.4.47）。
 
 覆盖：
   1. GET /api/access-info：返回实际端口、候选 IP 分类（Tailscale 100.64/10 / 局域网 / 其它）、
@@ -7,7 +7,7 @@
   2. 端口回退时 port_fallback=True，URL 用实际端口
   3. monkeypatch getaddrinfo 验证分类与排序（Tailscale 优先）
   4. 前端：关于弹窗地址区块、loadAccessInfo、复制按钮、令牌浮层「已更换」提示 + 清除重输
-  5. i18n key 齐全、版本号 1.4.46
+  5. i18n key 齐全、版本号 1.4.47
 
 用法：python tools/test_access_info.py
 """
@@ -111,9 +111,9 @@ def main():
                 "token_gate_changed", "token_gate_clear"]:
         check(f"i18n key {key}", (key + ":{zh:") in html)
 
-    check("APP_VERSION 1.4.46", "const APP_VERSION = '1.4.46';" in html)
+    check("APP_VERSION 1.4.47", "const APP_VERSION = '1.4.47';" in html)
     pkg = json.loads(io.open(os.path.join(ROOT, "package.json"), encoding="utf-8").read())
-    check("package 版本 1.4.46", pkg.get("version") == "1.4.46", pkg.get("version"))
+    check("package 版本 1.4.47", pkg.get("version") == "1.4.47", pkg.get("version"))
 
     ok_n = sum(1 for o, _ in results if o)
     print("\n".join(f"{'PASS' if o else 'FAIL'}  {m}" for o, m in results))

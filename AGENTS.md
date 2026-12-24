@@ -20,7 +20,7 @@
 定时同步调度 · VPS 跑分/采购评估 · 手机访问（Tailscale） · **AI 接入（外部 AI 自动登记项目）** ·
 配置备份与恢复。
 
-当前版本：**1.4.39**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
+当前版本：**1.4.47**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
 
 ---
 
@@ -564,6 +564,10 @@ AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai
   （Tailscale `100.64.0.0/10` 优先、局域网次之），拼出手机可点开/复制的 URL；端口回退时明确提示用实际端口。
   「关于 → 手机访问」卡异步填充地址区块；令牌浮层加「令牌可能已更换 / 清除本机令牌重输」入口
   （桌面改令牌后手机不用再清站点数据）。新测试 `tools/test_access_info.py`（34 项）。
+- v1.4.47：**卡片悬停选择特效统一** —— 把首页服务器状态卡 `.dash-mon-card:hover` 的「上浮 2px + 强调色描边 + 阴影」
+  推广到各页卡片（`.server-card` / `.project-card` / `.domain-card` / `.agent-card` / `.kb-card` / `.kb-doc`），
+  首页列表行 `.dash-mon-row:hover` 同步上浮；统一规则置于第二个 `<style>` 末尾，确保覆盖旧 hover。
+  新测试 `tools/test_card_hover.py`（22 项，含逗号分组选择器解析）。
 - 参考数据：15 个项目全量重算一次约 12.7 万 input + 3 万 output token（`$0.15/$0.6`
   档位约 ¥0.27），工具 `tools/estimate_llm_tokens.py`。
 - 未做（用户未要求）：文件管理 Web SFTP、Web SSH 终端、手机访问第二阶段。

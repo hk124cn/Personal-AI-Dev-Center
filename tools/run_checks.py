@@ -45,6 +45,7 @@
   32. 阈值告警 tools/test_alerts.py（连续 N 次判定 / 恢复 / 持续时长 / 接口与持久化）
   33. 告警前端 tools/test_alerts_ui.mjs（computeAlerts 真实函数 / 级别映射 / 点击跳转）
   34. 访问地址 tools/test_access_info.py（/api/access-info / Tailscale IP 识别 / 端口回退 / 令牌提示）
+  35. 卡片悬停特效 tools/test_card_hover.py（各页卡片 hover 对齐首页 dash-mon-card）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -297,6 +298,9 @@ def main():
         run_script('test_access_info',
                    [PY, os.path.join(TOOLS, 'test_access_info.py')],
                    'tools/test_access_info.py (访问地址接口 / Tailscale IP / 端口回退 / 令牌提示)')
+        run_script('test_card_hover',
+                   [PY, os.path.join(TOOLS, 'test_card_hover.py')],
+                   'tools/test_card_hover.py (卡片悬停选择特效统一 / 对齐首页)')
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)

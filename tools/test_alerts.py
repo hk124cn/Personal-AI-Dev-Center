@@ -151,9 +151,9 @@ def main():
     check("点击跳到服务器监控弹窗", "openServerMonitor('${x.server_id}')" in html)
     check("局部更新侧栏告警", "function updateSidebarAlerts()" in html and "updateSidebarAlerts();" in html)
     check("monitor-all 同步告警", "state.monAlerts=(d&&d.alerts&&d.alerts.active)||[]" in html)
-    check("APP_VERSION 1.4.46", "const APP_VERSION = '1.4.46';" in html)
+    check("APP_VERSION 1.4.47", "const APP_VERSION = '1.4.47';" in html)
     pkg = json.loads(io.open(os.path.join(ROOT, "package.json"), encoding="utf-8").read())
-    check("package 版本 1.4.46", pkg.get("version") == "1.4.46", pkg.get("version"))
+    check("package 版本 1.4.47", pkg.get("version") == "1.4.47", pkg.get("version"))
 
     ok_n = sum(1 for o, _ in results if o)
     print("\n".join(f"{'PASS' if o else 'FAIL'}  {m}" for o, m in results))
