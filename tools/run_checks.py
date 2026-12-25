@@ -46,6 +46,11 @@
   33. 告警前端 tools/test_alerts_ui.mjs（computeAlerts 真实函数 / 级别映射 / 点击跳转）
   34. 访问地址 tools/test_access_info.py（/api/access-info / Tailscale IP 识别 / 端口回退 / 令牌提示）
   35. 卡片悬停特效 tools/test_card_hover.py（各页卡片 hover 对齐首页 dash-mon-card）
+  36. 历史落盘回看 tools/test_history.py（监控历史 / 每日峰值 / 告警事件落盘 / 按天回看接口）
+  37. Web SFTP      tools/test_sftp_web.py（路径护栏 / 软链逃逸 / 原子上传 / 增删改 / 令牌守卫）
+  38. 全局搜索      tools/test_global_search.mjs（Ctrl+K 索引 / 过滤排序 / 跳转 / 快捷键）
+  39. 图标与托盘    tools/test_icon_tray.py（应用图标 / 窗口 icon / Tray 菜单 / 退出清理）
+  40. v1.4.48 界面  tools/test_v148_ui.py（Chrome 无头：顶栏按钮 / 历史弹窗 / Ctrl+K 搜索 / SFTP 弹窗）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -301,6 +306,21 @@ def main():
         run_script('test_card_hover',
                    [PY, os.path.join(TOOLS, 'test_card_hover.py')],
                    'tools/test_card_hover.py (卡片悬停选择特效统一 / 对齐首页)')
+        run_script('test_history',
+                   [PY, os.path.join(TOOLS, 'test_history.py')],
+                   'tools/test_history.py (历史落盘 / 每日峰值 / 告警事件 / 按天回看)')
+        run_script('test_sftp_web',
+                   [PY, os.path.join(TOOLS, 'test_sftp_web.py')],
+                   'tools/test_sftp_web.py (Web SFTP 路径护栏 / 上传 / 增删改 / 令牌)')
+        run_script('test_global_search',
+                   [NODE, os.path.join(TOOLS, 'test_global_search.mjs')],
+                   'tools/test_global_search.mjs (Ctrl+K 全局搜索 索引/过滤/跳转)')
+        run_script('test_icon_tray',
+                   [PY, os.path.join(TOOLS, 'test_icon_tray.py')],
+                   'tools/test_icon_tray.py (应用图标 / Tray / 窗口 icon)')
+        run_script('test_v148_ui',
+                   [PY, os.path.join(TOOLS, 'test_v148_ui.py')],
+                   'tools/test_v148_ui.py (新界面无头浏览器烟测)')
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)

@@ -301,7 +301,17 @@ def test_api():
     from fastapi.testclient import TestClient  # noqa: E402
     from backend import app as A  # noqa: E402
 
+    import tempfile  # noqa: E402
+    from pathlib import Path  # noqa: E402
     orig_load, orig_connect = A.load_json, A._connect_ssh_monitor
+    orig_cfg = A.CONFIG_PATH
+    orig_daily, orig_loaded, orig_samples = A._DAILY_STATS, A._HISTORY_LOADED_PATH, A._ALERT_SAMPLES
+    # v1.4.48：监控接口会写 history/ 与 alerts.json，必须把配置目录指到临时目录，别污染真实数据
+    tdir = tempfile.mkdtemp(prefix="_dc_monpool_")
+    A.CONFIG_PATH = Path(tdir) / "config.json"
+    A._DAILY_STATS = {}
+    A._HISTORY_LOADED_PATH = None
+    A._ALERT_SAMPLES = {}
     servers_cfg = {"servers": [
         {"id": "m1", "host": "h1", "user": "u", "key_path": "k"},
         {"id": "m2", "host": "h2", "user": "u", "key_path": "k"},
@@ -381,6 +391,8 @@ def test_api():
         check("API：失败连接被移出池（下次重建）", "m1" not in A._MONITOR_POOL)
     finally:
         A.load_json, A._connect_ssh_monitor = orig_load, orig_connect
+        A.CONFIG_PATH = orig_cfg
+        A._DAILY_STATS, A._HISTORY_LOADED_PATH, A._ALERT_SAMPLES = orig_daily, orig_loaded, orig_samples
         A._MONITOR_POOL.clear()
         A._MONITOR_HISTORY.clear()
 

@@ -23,7 +23,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from typing import Optional, List, Any
 
@@ -2107,23 +2107,158 @@ def _collect_metrics(client):
 
 _MONITOR_HISTORY = {}
 _MONITOR_HISTORY_MAX = 60
+# v1.4.48：监控历史与每日峰值落盘（此前只在内存，关掉面板/重启即丢）
+_DAILY_STATS = {}          # {"YYYY-MM-DD": {sid: {cpu_max, mem_max, disk_max, swap_max, samples}}}
+_DAILY_KEEP_DAYS = 14
+_ALERT_EVENTS_MAX = 500
+_HISTORY_LOADED_PATH = None
+
+
+def _history_dir() -> Path:
+    return Path(CONFIG_PATH).parent / "history"
+
+
+def _monitor_history_file() -> Path:
+    return _history_dir() / "monitor-history.json"
+
+
+def _alert_events_file() -> Path:
+    return _history_dir() / "alert-events.json"
+
+
+def _prune_daily(daily: dict, today: datetime = None) -> dict:
+    """每日汇总只保留最近 _DAILY_KEEP_DAYS 天（含今天）。"""
+    today = today or datetime.now()
+    keep = {(today - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(_DAILY_KEEP_DAYS)}
+    return {k: v for k, v in (daily or {}).items() if k in keep}
+
+
+def _ensure_history_loaded():
+    """首次访问时把落盘的历史 / 每日汇总读回内存（进程重启后图表与按天回看能接上）。"""
+    global _HISTORY_LOADED_PATH
+    p = _monitor_history_file()
+    key = str(p)
+    if _HISTORY_LOADED_PATH == key:
+        return
+    _HISTORY_LOADED_PATH = key
+    if not p.exists():
+        return
+    try:
+        d = load_json(p) or {}
+    except Exception:
+        return
+    servers = d.get("servers")
+    if isinstance(servers, dict):
+        for sid, hist in servers.items():
+            if isinstance(hist, list) and hist and sid not in _MONITOR_HISTORY:
+                _MONITOR_HISTORY[sid] = hist[-_MONITOR_HISTORY_MAX:]
+    daily = d.get("daily")
+    if isinstance(daily, dict):
+        for k, v in _prune_daily(daily).items():
+            _DAILY_STATS.setdefault(k, v)
+
+
+def _persist_monitor_history():
+    try:
+        _history_dir().mkdir(parents=True, exist_ok=True)
+        atomic_write_json(_monitor_history_file(), {
+            "saved_at": datetime.now().isoformat(timespec="seconds"),
+            "servers": _MONITOR_HISTORY,
+            "daily": _prune_daily(_DAILY_STATS),
+        })
+    except Exception as e:  # 落盘失败不能影响监控主流程
+        print(f"[monitor-history] 落盘失败: {e}")
 
 
 def _record_monitor_history(server_id: str, metrics: dict):
-    """写入历史缓存并裁剪到上限（单台与批量接口共用）"""
+    """写入历史缓存（内存 + 落盘）并更新当天峰值汇总（单台与批量接口共用）。"""
+    _ensure_history_loaded()
+    if metrics.get("cpu_percent") is None or metrics.get("status") != "ok":
+        return
+    now = datetime.now()
     hist = _MONITOR_HISTORY.setdefault(server_id, [])
-    if metrics.get("cpu_percent") is not None and metrics.get("status") == "ok":
-        hist.append({
-            "cpu_percent": metrics["cpu_percent"],
-            "mem_percent": metrics.get("mem_percent"),
-            "disk_percent": metrics.get("disk_percent"),
-            # v1.4.42：swap 累计值入历史，用于判断「还在不在涨」（区分历史残留 vs 正在交换）
-            "swap_used_mb": metrics.get("swap_used_mb"),
-            # 采样时间戳：前端趋势图 X 轴需要显示「日期+时间」
-            "ts": datetime.now().isoformat(timespec="seconds"),
+    hist.append({
+        "cpu_percent": metrics["cpu_percent"],
+        "mem_percent": metrics.get("mem_percent"),
+        "disk_percent": metrics.get("disk_percent"),
+        # v1.4.42：swap 累计值入历史，用于判断「还在不在涨」（区分历史残留 vs 正在交换）
+        "swap_used_mb": metrics.get("swap_used_mb"),
+        # 采样时间戳：前端趋势图 X 轴需要显示「日期+时间」
+        "ts": now.isoformat(timespec="seconds"),
+    })
+    if len(hist) > _MONITOR_HISTORY_MAX:
+        hist[:] = hist[-_MONITOR_HISTORY_MAX:]
+
+    # 每日峰值汇总（按天回看用）：只留最近 _DAILY_KEEP_DAYS 天
+    day = now.strftime("%Y-%m-%d")
+    ds = _DAILY_STATS.setdefault(day, {}).setdefault(server_id, {
+        "cpu_max": None, "mem_max": None, "disk_max": None, "swap_max": None, "samples": 0,
+    })
+    for field, key in (("cpu_max", "cpu_percent"), ("mem_max", "mem_percent"),
+                       ("disk_max", "disk_percent"), ("swap_max", "swap_used_mb")):
+        v = metrics.get(key)
+        if v is not None and (ds.get(field) is None or v > ds[field]):
+            ds[field] = v
+    ds["samples"] = int(ds.get("samples") or 0) + 1
+    keep = set(_prune_daily(_DAILY_STATS, now).keys())
+    for old in [k for k in _DAILY_STATS if k not in keep]:
+        _DAILY_STATS.pop(old, None)
+    _persist_monitor_history()
+
+
+def _load_alert_events() -> list:
+    p = _alert_events_file()
+    if not p.exists():
+        return []
+    try:
+        d = load_json(p)
+    except Exception:
+        return []
+    if isinstance(d, dict):
+        ev = d.get("events")
+        if isinstance(ev, list):
+            return [x for x in ev if isinstance(x, dict)][-_ALERT_EVENTS_MAX:]
+    if isinstance(d, list):
+        return [x for x in d if isinstance(x, dict)][-_ALERT_EVENTS_MAX:]
+    return []
+
+
+def _append_alert_events(events: list):
+    if not events:
+        return
+    try:
+        _history_dir().mkdir(parents=True, exist_ok=True)
+        all_ev = _load_alert_events() + list(events)
+        atomic_write_json(_alert_events_file(), {
+            "saved_at": datetime.now().isoformat(timespec="seconds"),
+            "events": all_ev[-_ALERT_EVENTS_MAX:],
         })
-        if len(hist) > _MONITOR_HISTORY_MAX:
-            hist[:] = hist[-_MONITOR_HISTORY_MAX:]
+    except Exception as e:  # 事件落盘失败不能影响监控主流程
+        print(f"[alert-history] 落盘失败: {e}")
+
+
+def _alert_transition_events(prev_active: dict, res: dict, ts: str) -> list:
+    """比较上一轮活跃告警与本轮结果，生成触发 / 恢复事件（纯函数，便于测试）。"""
+    prev = prev_active or {}
+    new_state = res.get("state") or {}
+    events = []
+    for key, item in new_state.items():
+        if key in prev:
+            continue
+        events.append({
+            "ts": ts, "kind": "triggered", "key": key,
+            "server_id": item.get("server_id"), "server_name": item.get("server_name"),
+            "level": item.get("level"), "title": item.get("title"),
+            "why": item.get("why", ""), "since": item.get("since"),
+        })
+    for item in (res.get("recovered") or []):
+        events.append({
+            "ts": item.get("resolved_at") or ts, "kind": "recovered", "key": item.get("key"),
+            "server_id": item.get("server_id"), "server_name": item.get("server_name"),
+            "level": item.get("level"), "title": item.get("title"),
+            "since": item.get("since"),
+        })
+    return events
 
 
 # ========== 阈值告警（v1.4.45）：持续超阈值才报，避免瞬时抖动误报 ==========
@@ -2176,6 +2311,8 @@ def _evaluate_alerts(results: dict, config: dict = None) -> dict:
             samples[:] = samples[-_ALERT_SAMPLES_MAX:]
     prev = _load_alert_state()
     res = evaluate_alerts(_ALERT_SAMPLES, active=prev["active"], server_names=names)
+    # 告警状态变化（新触发 / 恢复）落盘成事件流水，用于按天回看
+    _append_alert_events(_alert_transition_events(prev.get("active"), res, ts))
     # 恢复记录累积保留最近 10 条，别在下一轮被空列表覆盖掉
     seen = {(r.get("key"), r.get("resolved_at")) for r in res["recovered"]}
     merged_rec = list(res["recovered"])
@@ -2187,6 +2324,41 @@ def _evaluate_alerts(results: dict, config: dict = None) -> dict:
     merged_rec = merged_rec[-10:]
     _save_alert_state({"active": res["state"], "recovered": merged_rec})
     return {"active": res["active"], "recovered": merged_rec}
+
+
+@app.get("/api/alerts/history")
+def alerts_history(days: int = 7):
+    """按天回看（v1.4.48）：近 N 天（默认 7，最多 14）的告警事件流水 + 各服务器当日峰值。"""
+    try:
+        n = int(days)
+    except (TypeError, ValueError):
+        n = 7
+    n = max(1, min(n, _DAILY_KEEP_DAYS))
+    _ensure_history_loaded()
+    events = _load_alert_events()
+    today = datetime.now()
+    day_list = [(today - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(n)]
+    by_day = {d: [] for d in day_list}
+    for ev in events:
+        d = str(ev.get("ts") or "")[:10]
+        if d in by_day:
+            by_day[d].append(ev)
+    daily = _prune_daily(_DAILY_STATS, today)
+    out = []
+    for d in day_list:
+        evs = sorted(by_day.get(d, []), key=lambda x: str(x.get("ts") or ""), reverse=True)
+        trig = [e for e in evs if e.get("kind") == "triggered"]
+        rec = [e for e in evs if e.get("kind") == "recovered"]
+        out.append({
+            "date": d,
+            "triggered": len(trig),
+            "recovered": len(rec),
+            "bad": sum(1 for e in trig if e.get("level") == "bad"),
+            "warn": sum(1 for e in trig if e.get("level") == "warn"),
+            "events": evs,
+            "servers": daily.get(d) or {},
+        })
+    return {"days": out, "today": today.strftime("%Y-%m-%d"), "keep_days": _DAILY_KEEP_DAYS}
 
 
 @app.get("/api/alerts")
@@ -2262,7 +2434,308 @@ def monitor_all():
 
 @app.get("/api/monitor/{server_id}/history")
 def monitor_history(server_id: str):
+    _ensure_history_loaded()
     return {"server_id": server_id, "history": _MONITOR_HISTORY.get(server_id, [])}
+
+
+# ==================== Web SFTP 文件管理（v1.4.48） ====================
+# 面板内浏览 / 下载 / 上传 / 删除远端文件；接口都在 /api/ 前缀下，受 remote_access 令牌守卫。
+# 路径安全边界见 backend/sftp_ops.py：只允许「SSH 家目录 + 该项目 remote_path（+ 可选 sftp_roots）」。
+import stat as _statmod
+from urllib.parse import quote as _url_quote
+from backend import sftp_ops as _sftp_ops
+
+
+class SftpPathModel(BaseModel):
+    path: str = ""
+
+
+class SftpRenameModel(BaseModel):
+    path: str = ""
+    new_path: str = ""
+
+
+class SftpDeleteModel(BaseModel):
+    path: str = ""
+    recursive: bool = False
+
+
+def _sftp_raise(e):
+    """把 SFTP / 路径错误统一映射成 HTTPException。"""
+    if isinstance(e, HTTPException):
+        raise e
+    if isinstance(e, _sftp_ops.SftpPathError):
+        raise HTTPException(e.status, e.message) from e
+    if isinstance(e, FileNotFoundError):
+        raise HTTPException(404, "文件或目录不存在") from e
+    if isinstance(e, PermissionError):
+        raise HTTPException(403, "远端权限不足") from e
+    raise HTTPException(502, f"SFTP 操作失败: {e}") from e
+
+
+def _sftp_close(sftp):
+    if sftp is None:
+        return
+    try:
+        sftp.close()
+    except Exception:
+        pass
+
+
+def _sftp_open(server_id: str):
+    """复用监控连接池的 SSH 长连接，新开一条 SFTP 通道。
+
+    返回 (server, sftp, roots, home)；失败抛 HTTPException，成功由调用方在 finally 关 sftp。
+    """
+    config = load_json(CONFIG_PATH) or {"servers": []}
+    server = next((s for s in config.get("servers", []) if s.get("id") == server_id), None)
+    if not server:
+        raise HTTPException(404, "服务器不存在")
+    if not (server.get("key_path") or server.get("sshKey")):
+        raise HTTPException(400, "该服务器未配置 SSH 私钥，无法使用文件管理")
+    try:
+        client = _get_pooled_client(server)
+        sftp = client.open_sftp()
+    except Exception as e:
+        _monitor_pool_drop(server_id)
+        raise HTTPException(502, f"SSH/SFTP 连接失败: {e}") from e
+    try:
+        home = _sftp_ops.norm_path(sftp.normalize("."))
+    except Exception as e:
+        _sftp_close(sftp)
+        raise HTTPException(502, f"无法确定远端家目录: {e}") from e
+    # 允许根目录：家目录（normalize('.') 极少返回 /，那种 chroot 环境只认项目路径，绝不放开整个根）
+    roots = [home] if home != "/" else []
+    cand = []
+    for p in config.get("projects", []):
+        if p.get("server") != server_id:
+            continue
+        rp = (p.get("remote_path") or "").strip()
+        if rp:
+            cand.append(rp)
+    for r in (server.get("sftp_roots") or []):
+        if isinstance(r, str) and r.strip():
+            cand.append(r.strip())
+    for r in cand:
+        rp = _sftp_ops.expand_home(r, home)
+        try:
+            real = sftp.normalize(rp)
+        except Exception:
+            real = rp
+        real = _sftp_ops.norm_path(real)
+        if real != "/" and real not in roots:
+            roots.append(real)
+    return server, sftp, roots, home
+
+
+@app.get("/api/sftp/{server_id}/list")
+def sftp_list(server_id: str, path: str = ""):
+    """列目录：只返回允许根目录内的路径。"""
+    server, sftp, roots, home = _sftp_open(server_id)
+    try:
+        p = _sftp_ops.resolve_safe(sftp, roots, path, home, allow_root=True)
+        entries = _sftp_ops.list_dir(sftp, p)
+        parent = None
+        if not any(_sftp_ops.norm_path(r) == p for r in roots):
+            cand = _sftp_ops.parent_of(p)
+            if cand and _sftp_ops.in_roots(cand, roots):
+                parent = cand
+        return {"server_id": server_id, "path": p, "parent": parent,
+                "roots": roots, "home": home, "entries": entries}
+    except Exception as e:
+        _sftp_raise(e)
+    finally:
+        _sftp_close(sftp)
+
+
+@app.get("/api/sftp/{server_id}/download")
+def sftp_download(server_id: str, path: str = ""):
+    """流式下载远端文件（分块读取，不把整个文件读进内存）。"""
+    server, sftp, roots, home = _sftp_open(server_id)
+    stream_started = False
+    try:
+        p = _sftp_ops.resolve_safe(sftp, roots, path, home, allow_root=True)
+        st = sftp.stat(p)
+        if _statmod.S_ISDIR(getattr(st, "st_mode", 0) or 0):
+            raise HTTPException(400, "目录不能直接下载")
+        size = int(getattr(st, "st_size", 0) or 0)
+        try:
+            fh = sftp.open(p, "rb")
+        except FileNotFoundError as e:
+            raise HTTPException(404, "文件不存在") from e
+
+        def _gen():
+            try:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                try:
+                    fh.close()
+                except Exception:
+                    pass
+                _sftp_close(sftp)
+
+        name = _sftp_ops.basename_of(p)
+        disp = "attachment; filename*=UTF-8''" + _url_quote(name)
+        stream_started = True
+        return StreamingResponse(_gen(), media_type="application/octet-stream", headers={
+            "Content-Disposition": disp,
+            "Content-Length": str(size),
+            "Cache-Control": "no-cache",
+        })
+    except Exception as e:
+        _sftp_raise(e)
+    finally:
+        if not stream_started:
+            _sftp_close(sftp)
+
+
+@app.get("/api/sftp/{server_id}/read")
+def sftp_read(server_id: str, path: str = "", max_bytes: int = 262144):
+    """文本预览（默认最多读 256KB，检测到二进制置 binary=True）。"""
+    server, sftp, roots, home = _sftp_open(server_id)
+    try:
+        p = _sftp_ops.resolve_safe(sftp, roots, path, home)
+        st = sftp.stat(p)
+        if _statmod.S_ISDIR(getattr(st, "st_mode", 0) or 0):
+            raise HTTPException(400, "目录不能预览")
+        try:
+            limit = int(max_bytes)
+        except (TypeError, ValueError):
+            limit = 262144
+        limit = max(1024, min(limit, 1024 * 1024))
+        with sftp.open(p, "rb") as fh:
+            raw = fh.read(limit + 1)
+        truncated = len(raw) > limit
+        raw = raw[:limit]
+        binary = b"\x00" in raw[:4096]
+        text = "" if binary else raw.decode("utf-8", "replace")
+        return {"path": p, "size": int(getattr(st, "st_size", 0) or 0),
+                "truncated": truncated, "binary": binary, "text": text}
+    except Exception as e:
+        _sftp_raise(e)
+    finally:
+        _sftp_close(sftp)
+
+
+@app.post("/api/sftp/{server_id}/upload")
+async def sftp_upload(server_id: str, request: Request, path: str = "", name: str = ""):
+    """上传文件（原始字节流 + ?path=目标目录&name=文件名）。
+
+    不依赖 python-multipart：前端直接把 File 当 body 发过来，这里边收边写 SFTP；
+    先写临时文件再改名，避免半截文件；同名文件覆盖，拒绝覆盖目录。
+    """
+    try:
+        fname = _sftp_ops.safe_filename(name or request.headers.get("x-filename") or "")
+    except _sftp_ops.SftpPathError as e:
+        raise HTTPException(e.status, e.message) from e
+    server, sftp, roots, home = _sftp_open(server_id)
+    try:
+        dirp = _sftp_ops.resolve_safe(sftp, roots, path, home)
+        st = sftp.stat(dirp)
+        if not _statmod.S_ISDIR(getattr(st, "st_mode", 0) or 0):
+            raise HTTPException(400, "上传目标不是目录")
+        target = _sftp_ops.join_path(dirp, fname)
+        _sftp_ops.resolve_safe(sftp, roots, target, home, allow_missing=True)
+        try:
+            tst = sftp.stat(target)
+        except OSError:
+            tst = None
+        if tst is not None and _statmod.S_ISDIR(getattr(tst, "st_mode", 0) or 0):
+            raise HTTPException(400, "同名目录已存在")
+        import uuid
+        tmp_path = _sftp_ops.join_path(dirp, _sftp_ops.TEMP_PREFIX + uuid.uuid4().hex[:12])
+        total = 0
+        try:
+            with sftp.open(tmp_path, "wb") as dst:
+                async for chunk in request.stream():
+                    if not chunk:
+                        continue
+                    dst.write(chunk)
+                    total += len(chunk)
+            if hasattr(sftp, "posix_rename"):
+                sftp.posix_rename(tmp_path, target)
+            else:
+                try:
+                    sftp.rename(tmp_path, target)
+                except OSError:
+                    # 某些 SFTP 实现 rename 不覆盖已有文件：先删旧文件再换
+                    try:
+                        sftp.remove(target)
+                    except OSError:
+                        pass
+                    sftp.rename(tmp_path, target)
+        except Exception:
+            try:
+                sftp.remove(tmp_path)
+            except Exception:
+                pass
+            raise
+        return {"success": True, "path": target, "name": fname, "size": total}
+    except Exception as e:
+        _sftp_raise(e)
+    finally:
+        _sftp_close(sftp)
+
+
+@app.post("/api/sftp/{server_id}/mkdir")
+def sftp_mkdir(server_id: str, req: SftpPathModel):
+    server, sftp, roots, home = _sftp_open(server_id)
+    try:
+        p = _sftp_ops.resolve_safe(sftp, roots, req.path, home, allow_missing=True)
+        try:
+            sftp.stat(p)
+            raise HTTPException(409, "已存在同名文件或目录")
+        except FileNotFoundError:
+            pass
+        sftp.mkdir(p)
+        return {"success": True, "path": p}
+    except Exception as e:
+        _sftp_raise(e)
+    finally:
+        _sftp_close(sftp)
+
+
+@app.post("/api/sftp/{server_id}/rename")
+def sftp_rename(server_id: str, req: SftpRenameModel):
+    server, sftp, roots, home = _sftp_open(server_id)
+    try:
+        src = _sftp_ops.resolve_safe(sftp, roots, req.path, home, allow_root=False)
+        dst = _sftp_ops.resolve_safe(sftp, roots, req.new_path, home, allow_missing=True, allow_root=False)
+        if src == dst:
+            return {"success": True, "path": dst}
+        try:
+            sftp.stat(dst)
+            raise HTTPException(409, "目标已存在")
+        except FileNotFoundError:
+            pass
+        sftp.rename(src, dst)
+        return {"success": True, "path": dst}
+    except Exception as e:
+        _sftp_raise(e)
+    finally:
+        _sftp_close(sftp)
+
+
+@app.post("/api/sftp/{server_id}/delete")
+def sftp_delete(server_id: str, req: SftpDeleteModel):
+    server, sftp, roots, home = _sftp_open(server_id)
+    try:
+        p = _sftp_ops.resolve_safe(sftp, roots, req.path, home, allow_root=False)
+        try:
+            n = _sftp_ops.delete_target(sftp, p, recursive=bool(req.recursive))
+        except OSError as e:
+            if req.recursive:
+                raise
+            raise HTTPException(400, "目录非空：需确认递归删除（recursive=true）") from e
+        return {"success": True, "path": p, "deleted": n}
+    except Exception as e:
+        _sftp_raise(e)
+    finally:
+        _sftp_close(sftp)
 
 
 # ==================== VPS 跑分 / 采购评估 ====================

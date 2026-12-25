@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""卡片悬停「选择特效」统一回归（v1.4.47）。
+"""卡片悬停「选择特效」统一回归（v1.4.48）。
 
 覆盖：
   1. 各页卡片（server / project / domain / agent / kb）hover 规则都包含
@@ -7,7 +7,7 @@
   2. 与首页 .dash-mon-card:hover 的效果参数完全一致（同一套「选择特效」）
   3. 新规则位于 <style> 之内、在旧规则之后（同权重才能覆盖旧的 -1px / border-hover）
   4. 首页列表视图 .dash-mon-row:hover 同步上浮
-  5. <style> 标注配平、版本号 1.4.47
+  5. <style> 标注配平、版本号 1.4.48
 
 用法：python tools/test_card_hover.py
 """
@@ -86,9 +86,9 @@ def main():
     check("首页 .dash-mon-card 原规则未被破坏", "translateY(-2px)" in home)
 
     # 版本
-    check("APP_VERSION 1.4.47", "const APP_VERSION = '1.4.47';" in html)
+    check("APP_VERSION 1.4.48", "const APP_VERSION = '1.4.48';" in html)
     pkg = json.loads(io.open(os.path.join(ROOT, "package.json"), encoding="utf-8").read())
-    check("package 版本 1.4.47", pkg.get("version") == "1.4.47", pkg.get("version"))
+    check("package 版本 1.4.48", pkg.get("version") == "1.4.48", pkg.get("version"))
 
     ok_n = sum(1 for o, _ in results if o)
     print("\n".join(f"{'PASS' if o else 'FAIL'}  {m}" for o, m in results))

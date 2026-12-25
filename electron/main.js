@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, Tray, nativeImage } = require('electron');
 const { spawn, execSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -20,6 +20,16 @@ const MAX_LOG_LINES = 5000;
 let mainWindow = null;
 let backendProcess = null;
 let isShuttingDown = false;
+let tray = null;
+
+// 应用图标（v1.4.48：此前 build.win.icon=null 只用了 Electron 默认图标）
+function getIconPath() {
+  const ico = path.join(__dirname, 'icon.ico');
+  const png = path.join(__dirname, 'icon.png');
+  if (process.platform === 'win32' && fs.existsSync(ico)) return ico;
+  if (fs.existsSync(png)) return png;
+  return fs.existsSync(ico) ? ico : undefined;
+}
 
 // Log buffer: array of {ts, level, text}
 const logBuffer = [];
@@ -291,6 +301,7 @@ function createWindow() {
     width: 1280,
     height: 800,
     title: PORT !== DEFAULT_PORT ? `Personal AI Dev Center · 端口 ${PORT}` : 'Personal AI Dev Center',
+    icon: getIconPath(),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -313,6 +324,53 @@ function createWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+}
+
+// 显示 / 还原主窗口（托盘点击、second-instance、托盘菜单共用）
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  if (!mainWindow.isVisible()) mainWindow.show();
+  mainWindow.focus();
+}
+
+// 系统托盘（v1.4.48）：点托盘图标显示/隐藏窗口，右键菜单可退出
+function createTray() {
+  if (tray) return;
+  try {
+    const iconPath = getIconPath();
+    if (!iconPath || !fs.existsSync(iconPath)) return;
+    let img = nativeImage.createFromPath(iconPath);
+    if (img.isEmpty()) return;
+    if (process.platform !== 'win32' && iconPath.endsWith('.png')) {
+      img = img.resize({ width: 16, height: 16 });
+    }
+    tray = new Tray(img);
+    tray.setToolTip(`Personal AI Dev Center v${APP_VERSION}`);
+    const trayMenu = Menu.buildFromTemplate([
+      { label: '显示主窗口', click: () => showMainWindow() },
+      { label: '隐藏到托盘', click: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide(); } },
+      { type: 'separator' },
+      { label: '退出', click: () => { app.quit(); } },
+    ]);
+    tray.setContextMenu(trayMenu);
+    tray.on('click', () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (mainWindow.isVisible() && !mainWindow.isMinimized()) mainWindow.hide();
+      else showMainWindow();
+    });
+    tray.on('double-click', () => showMainWindow());
+  } catch (e) {
+    console.error('[Electron] createTray failed:', e);
+    addLog('error', `[Electron] createTray failed: ${e.message}`);
+    tray = null;
+  }
+}
+
+function destroyTray() {
+  if (!tray) return;
+  try { tray.destroy(); } catch (e) { /* 忽略 */ }
+  tray = null;
 }
 
 // 退出时同步强杀后端进程树，确保端口 8765 在程序关闭前释放（避免残留孤儿后端占用端口）
@@ -410,6 +468,7 @@ const menuTemplate = [
     label: '窗口',
     submenu: [
       { label: '最小化', accelerator: 'CmdOrCtrl+M', role: 'minimize' },
+      { label: '最小化到托盘', click: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide(); } },
       { label: '关闭', accelerator: 'CmdOrCtrl+W', role: 'close' },
     ]
   },
@@ -451,10 +510,7 @@ if (isAnotherInstanceRunning()) {
     app.quit();
   }
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+    showMainWindow();
   });
 
   // v1.4.44：8765 被其它程序占用时自动换备用端口（8766...），并在标题/日志标出。
@@ -467,6 +523,7 @@ if (isAnotherInstanceRunning()) {
 }
 
 app.on('ready', async () => {
+  if (process.platform === 'win32') app.setAppUserModelId('com.personal.ai-dev-center');
   Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate));
   addLog('info', `[Electron] === 会话开始 (v${APP_VERSION}) ===`);
   try {
@@ -481,6 +538,7 @@ app.on('ready', async () => {
     console.log('[Electron] Backend is ready, creating window...');
     addLog('info', '[Electron] Backend is ready, creating window...');
     createWindow();
+    createTray();
   } catch (err) {
     console.error(`[Electron] ${err.message}`);
     addLog('error', `[Electron] ${err.message}`);
@@ -504,6 +562,7 @@ app.on('before-quit', () => {
 
 // 兜底：任何退出路径都再确保一次后端已杀（含 window-all-closed 之外的异常退出）
 app.on('quit', () => {
+  destroyTray();
   killBackend();
   addLog('info', `[Electron] === 会话结束 ===`);
   closeLogFile();

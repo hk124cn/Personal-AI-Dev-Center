@@ -20,7 +20,7 @@
 定时同步调度 · VPS 跑分/采购评估 · 手机访问（Tailscale） · **AI 接入（外部 AI 自动登记项目）** ·
 配置备份与恢复。
 
-当前版本：**1.4.47**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
+当前版本：**1.4.48**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
 
 ---
 
@@ -568,8 +568,25 @@ AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai
   推广到各页卡片（`.server-card` / `.project-card` / `.domain-card` / `.agent-card` / `.kb-card` / `.kb-doc`），
   首页列表行 `.dash-mon-row:hover` 同步上浮；统一规则置于第二个 `<style>` 末尾，确保覆盖旧 hover。
   新测试 `tools/test_card_hover.py`（22 项，含逗号分组选择器解析）。
+- v1.4.48：**四项新功能**：
+  ① **历史落盘 + 按天回看** —— 监控历史（`_MONITOR_HISTORY` 60 点）与每日峰值汇总（CPU/内存/磁盘/swap 最大值 + 采样次数）
+  落盘到 `<配置目录>/history/monitor-history.json`（保留 14 天），重启/重开面板后趋势图与汇总能接上；告警新触发 / 恢复
+  写事件流水 `alert-events.json`（最近 500 条）。新接口 `GET /api/alerts/history?days=7`；顶栏「历史」按钮弹窗按天列出
+  事件与各服务器峰值（`openHistoryModal` / `alertHistoryHTML`）。新测试 `tools/test_history.py`（32 项）。
+  ② **Web SFTP 文件管理** —— 服务器详情新增「文件管理」按钮（`openSftp`）：浏览 / 预览文本 / 下载 / 上传 / 新建目录 /
+  重命名 / 删除。后端 `backend/sftp_ops.py` 做路径护栏：只允许「SSH 家目录 + 该项目 `remote_path` + 可选 `sftp_roots`」，
+  软链解析后仍须在根内，删除/重命名不能动根目录，上传走临时文件原子改名（临时文件前缀 `.dc-upload-`，列表隐藏）。
+  路由在 `/api/sftp/{server_id}/*`（受 remote_access 令牌守卫），复用监控连接池的 SSH 长连接另开 SFTP 通道。
+  上传用原始字节流（`?path=&name=`），不依赖 `python-multipart`。新测试 `tools/test_sftp_web.py`（65 项，假 SFTP）。
+  ③ **全局搜索（Ctrl+K）** —— 顶栏搜索按钮 / `Ctrl+K` 弹浮层，检索服务器、项目、域名、资产、Agent、知识库文档
+  （异步拉 `/api/kb/docs` 并入）与页面/操作入口；上下键选择、回车跳转、Esc 关闭（不误关底层弹窗）。
+  纯函数 `filterSearchItems()` 可从 `index.html` 抽出测试。新测试 `tools/test_global_search.mjs`（35 项）。
+  ④ **应用图标 + 系统托盘** —— `package.json` 的 `build.win.icon` 由 `null` 改为 `electron/icon.ico`（不再用默认 Electron
+  图标），`BrowserWindow` 带 `icon`；新增 `Tray`（单击切换显示/隐藏、右键菜单显示主窗口/隐藏到托盘/退出、退出时销毁），
+  窗口菜单加「最小化到托盘」，`second-instance` 复用 `showMainWindow()`。新测试 `tools/test_icon_tray.py`（19 项）。
+  合计 `run_checks.py` 45 项检查（新增 `tools/test_v148_ui.py` 无头 Chrome 烟测）；版本 1.4.48。
 - 参考数据：15 个项目全量重算一次约 12.7 万 input + 3 万 output token（`$0.15/$0.6`
   档位约 ¥0.27），工具 `tools/estimate_llm_tokens.py`。
-- 未做（用户未要求）：文件管理 Web SFTP、Web SSH 终端、手机访问第二阶段。
+- 未做（用户未要求）：Web SSH 终端、手机访问第二阶段、告警外发通知、GitHub Release 自动发版。
   GitHub push / Release 需用户明确指令（默认只本地 commit）。
 - 待办与历史：见 `.workbuddy/memory/` 下的日记与 `MEMORY.md`。

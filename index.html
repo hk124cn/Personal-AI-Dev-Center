@@ -999,13 +999,67 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 /* ===== v1.4.47 卡片悬停「选择特效」统一（对齐首页 .dash-mon-card） ===== */
 .server-card,.project-card,.domain-card,.agent-card,.kb-card,.kb-doc{transition:transform .15s var(--ease),box-shadow .15s var(--ease),border-color .15s var(--ease)}
 .server-card:hover,.project-card:hover,.domain-card:hover,.agent-card:hover,.kb-card:hover,.kb-doc:hover{transform:translateY(-2px);border-color:var(--accent);box-shadow:0 8px 24px rgba(0,0,0,.14)}
+
+/* ===== v1.4.48 全局搜索（Ctrl+K） ===== */
+.gs-overlay{position:fixed;inset:0;z-index:220;background:rgba(0,0,0,.5);backdrop-filter:blur(4px);display:flex;align-items:flex-start;justify-content:center;padding:12vh 16px 16px}
+.gs-box{width:min(620px,96vw);background:var(--bg-base);border:1px solid var(--border);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.45);overflow:hidden;display:flex;flex-direction:column;max-height:70vh}
+.gs-input-row{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border);color:var(--text-tertiary)}
+.gs-input{flex:1;background:transparent;border:none;outline:none;font-size:15px;color:var(--text);font-family:var(--font)}
+.gs-kbd{font-size:10px;padding:2px 6px;border:1px solid var(--border);border-radius:5px;color:var(--text-tertiary);background:var(--bg-elevated)}
+.gs-list{overflow:auto;padding:6px}
+.gs-item{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;cursor:pointer;color:var(--text)}
+.gs-item.active,.gs-item:hover{background:var(--accent-muted)}
+.gs-item-icon{width:28px;height:28px;border-radius:7px;background:var(--bg-elevated);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;color:var(--accent);flex-shrink:0}
+.gs-item-body{min-width:0;flex:1}
+.gs-item-title{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gs-item-sub{font-size:11px;color:var(--text-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gs-item-type{font-size:10px;color:var(--text-tertiary);border:1px solid var(--border);border-radius:5px;padding:1px 6px;flex-shrink:0}
+.gs-empty{padding:26px 16px;text-align:center;font-size:12px;color:var(--text-tertiary)}
+
+/* ===== v1.4.48 事件历史 / 按天回看 ===== */
+.hist-day{border:1px solid var(--border);border-radius:10px;margin-bottom:10px;background:var(--bg-elevated);overflow:hidden}
+.hist-day-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);font-size:13px;font-weight:600}
+.hist-day-body{padding:10px 14px}
+.hist-ev{display:flex;align-items:flex-start;gap:8px;padding:6px 0;font-size:12px;border-bottom:1px dashed var(--border)}
+.hist-ev:last-child{border-bottom:none}
+.hist-ev .lev{width:8px;height:8px;border-radius:50%;margin-top:4px;flex-shrink:0}
+.hist-ev .lev.bad{background:var(--red)}
+.hist-ev .lev.warn{background:var(--amber)}
+.hist-ev .lev.ok{background:var(--green)}
+.hist-srv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px;margin-top:8px}
+.hist-srv{border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:11px;background:var(--bg-base);line-height:1.6}
+.hist-srv b{font-size:12px;display:block;margin-bottom:3px}
+
+/* ===== v1.4.48 Web SFTP 文件管理 ===== */
+.sftp-wrap{display:flex;flex-direction:column;gap:10px}
+.sftp-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sftp-path{flex:1;min-width:140px;font-family:var(--mono);font-size:12px;color:var(--text-secondary);background:var(--bg-elevated);border:1px solid var(--border);border-radius:7px;padding:6px 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sftp-roots{display:flex;gap:6px;flex-wrap:wrap;font-size:11px;align-items:center;color:var(--text-tertiary)}
+.sftp-root-chip{border:1px solid var(--border);border-radius:6px;padding:2px 8px;cursor:pointer;color:var(--text-secondary);font-family:var(--mono);font-size:11px}
+.sftp-root-chip:hover{border-color:var(--accent);color:var(--accent)}
+.sftp-list{border:1px solid var(--border);border-radius:10px;overflow:hidden;max-height:46vh;overflow-y:auto}
+.sftp-row{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--border);font-size:12px;cursor:pointer}
+.sftp-row:last-child{border-bottom:none}
+.sftp-row:hover{background:var(--bg-elevated)}
+.sftp-row .fi{color:var(--accent);flex-shrink:0;display:flex}
+.sftp-row.dir .fi{color:var(--amber)}
+.sftp-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sftp-row .sz{color:var(--text-tertiary);font-size:11px;width:76px;text-align:right;flex-shrink:0}
+.sftp-row .tm{color:var(--text-tertiary);font-size:11px;width:120px;flex-shrink:0}
+.sftp-row .ops{display:flex;gap:4px;flex-shrink:0}
+.sftp-row .ops button{padding:3px 6px;font-size:11px}
+.sftp-preview{border:1px solid var(--border);border-radius:10px;background:var(--bg-elevated);overflow:hidden}
+.sftp-preview-head{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--border);font-size:12px;font-weight:600}
+.sftp-preview pre{margin:0;padding:10px;max-height:26vh;overflow:auto;font-family:var(--mono);font-size:11px;line-height:1.6;white-space:pre-wrap;word-break:break-all;color:var(--text-secondary)}
+.sftp-empty{padding:22px;text-align:center;color:var(--text-tertiary);font-size:12px}
+@media (max-width:640px){.sftp-row .tm{display:none}.sftp-row .sz{width:58px}.gs-overlay{padding:8vh 8px 8px}}
 </style>
 </head>
 <body>
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.47';
+const APP_VERSION = '1.4.48';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -1983,7 +2037,7 @@ function topbarHTML(){
   const connBadge = apiConnected
     ? `<span class="conn-badge conn-ok"><span class="dot dot-green dot-pulse" style="width:6px;height:6px"></span>${t('conn_ok')}</span>`
     : `<span class="conn-badge conn-demo"><span class="dot dot-amber" style="width:6px;height:6px"></span>${t('conn_demo')}</span>`;
-  return`<header class="topbar"><div class="topbar-left"><button class="btn-icon mobile-nav-btn" onclick="toggleMobileNav()" aria-label="menu" title="菜单">${icon('menu')}</button><span class="topbar-title">${title}</span><span class="topbar-sub">${sub}</span></div><div class="topbar-right">${langToggleHTML()}${connBadge}<button class="btn-icon" onclick="openAboutModal()" title="${t('about_title')}">${icon('info')}</button><button class="btn-icon" onclick="openSettingsModal()" title="${t('llm_settings')}">${icon('settings')}</button><button class="btn-icon" onclick="openLogViewer()" title="${t('log_btn')}">${icon('terminal')}</button><span class="theme-label">${t('theme')}</span><div class="theme-dots">${Object.entries(themes).map(([k,v])=>`<div class="theme-dot ${currentTheme===k?'active':''}" data-theme="${k}" style="background:${v.dot}" title="${t('theme_'+k)}" onclick="applyTheme('${k}');render()"></div>`).join('')}</div></div></header>`}
+  return`<header class="topbar"><div class="topbar-left"><button class="btn-icon mobile-nav-btn" onclick="toggleMobileNav()" aria-label="menu" title="菜单">${icon('menu')}</button><span class="topbar-title">${title}</span><span class="topbar-sub">${sub}</span></div><div class="topbar-right"><button class="btn-icon" onclick="openGlobalSearch()" title="全局搜索 (Ctrl+K)">${icon('search')}</button><button class="btn-icon" onclick="openHistoryModal()" title="事件历史">${icon('history')}</button>${langToggleHTML()}${connBadge}<button class="btn-icon" onclick="openAboutModal()" title="${t('about_title')}">${icon('info')}</button><button class="btn-icon" onclick="openSettingsModal()" title="${t('llm_settings')}">${icon('settings')}</button><button class="btn-icon" onclick="openLogViewer()" title="${t('log_btn')}">${icon('terminal')}</button><span class="theme-label">${t('theme')}</span><div class="theme-dots">${Object.entries(themes).map(([k,v])=>`<div class="theme-dot ${currentTheme===k?'active':''}" data-theme="${k}" style="background:${v.dot}" title="${t('theme_'+k)}" onclick="applyTheme('${k}');render()"></div>`).join('')}</div></div></header>`}
 
 // 移动端抽屉导航：汉堡按钮唤出侧栏，点遮罩/切换页面自动收起
 function toggleMobileNav(){ document.body.classList.toggle('nav-open'); }
@@ -3597,7 +3651,7 @@ function openServerDetail(id){
     </div>
     <div class="detail-section"><h4>${icon('package')} ${t('sd_tools')}</h4><div style="display:flex;flex-wrap:wrap;gap:5px">${s.tools.map(tool=>`<span class="tag tag-accent">${tool}</span>`).join('')}</div></div>
     ${projs.length?`<div class="detail-section"><h4>${icon('folder-kanban')} ${t('sd_running_projects')} (${projs.length})</h4>${projs.map(p=>`<div class="li" style="cursor:pointer" onclick="closeModal();setTimeout(()=>openProjectDetail('${p.id}'),200)"><div class="li-icon" style="background:${p.status==='active'?'var(--green-muted)':'var(--amber-muted)'}"><div class="dot ${dotClass(p.status)}"></div></div><div class="li-body"><div class="li-title">${p.name}</div><div class="li-sub">${statusText(p.status)} · ${p.progress}%</div></div></div>`).join('')}</div>`:''}
-    ${s.sshUser?`<div class="detail-section"><h4>${icon('terminal')} ${t('sd_ssh')}</h4><div class="ssh-block"><div>$ ssh ${s.sshUser}@${s.ip} -p ${s.sshPort}${s.sshKey?' -i '+s.sshKey:''}</div><div class="comment"># ${t('sd_key')}: ${s.sshKey}</div></div><div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="sshLogin('${s.ip}',${s.sshPort},'${s.sshUser}','${s.sshKey}')">${icon('terminal')} ${t('pd_ssh_login')}</button><button class="btn btn-sm btn-primary" onclick="openServerMonitor('${s.id}')">${icon('activity')} 实时监控</button><button class="btn btn-sm" onclick="openServerCron('${s.id}')">${icon('calendar-clock')} 计划任务</button><button class="btn btn-sm" onclick="openServerBench('${s.id}')">${icon('gauge')} 跑分</button></div></div>`:''}
+    ${s.sshUser?`<div class="detail-section"><h4>${icon('terminal')} ${t('sd_ssh')}</h4><div class="ssh-block"><div>$ ssh ${s.sshUser}@${s.ip} -p ${s.sshPort}${s.sshKey?' -i '+s.sshKey:''}</div><div class="comment"># ${t('sd_key')}: ${s.sshKey}</div></div><div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="sshLogin('${s.ip}',${s.sshPort},'${s.sshUser}','${s.sshKey}')">${icon('terminal')} ${t('pd_ssh_login')}</button><button class="btn btn-sm btn-primary" onclick="openServerMonitor('${s.id}')">${icon('activity')} 实时监控</button><button class="btn btn-sm" onclick="openServerCron('${s.id}')">${icon('calendar-clock')} 计划任务</button><button class="btn btn-sm" onclick="openServerBench('${s.id}')">${icon('gauge')} 跑分</button><button class="btn btn-sm" onclick="openSftp('${s.id}')">${icon('folder-open')} 文件管理</button></div></div>`:''}
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:20px;padding-top:16px;border-top:1px solid var(--border)">
       <button class="btn btn-sm" onclick="cloneServer('${s.id}')">${icon('copy')} ${t('sd_clone')}</button>
       <button class="btn btn-sm" onclick="editServer('${s.id}')">${icon('pencil')} ${t('sd_edit')}</button>
@@ -4980,7 +5034,7 @@ function drawMonChart(canvas, series, history, hoverIdx){
   canvas.onmouseleave=()=>{ if(_monHover!=null){ _monHover=null; updateMonChart(); } };
 }
 
-function closeModal(){if(_monTimer){clearInterval(_monTimer);_monTimer=null;}_monLive=false;state.modal=null;editMode=null;render()}
+function closeModal(){if(_monTimer){clearInterval(_monTimer);_monTimer=null;}_monLive=false;_sftp=null;state.modal=null;editMode=null;render()}
 
 // ==================== LLM SETTINGS ====================
 let llmConfigs = [];
@@ -6208,11 +6262,389 @@ document.addEventListener('click',function(e){
   renderSchChips();
 });
 
+// ==================== 全局搜索（Ctrl+K，v1.4.48） ====================
+let _gsState = null; // {items, q, active, results}
+function filterSearchItems(index, q){
+  const list = Array.isArray(index) ? index : [];
+  const query = String(q || '').trim().toLowerCase();
+  if(!query) return list.slice(0, 40);
+  const parts = query.split(/\s+/).filter(Boolean);
+  const weights = {server: 8, project: 7, domain: 5, asset: 5, agent: 4, kb: 4, page: 2, action: 2};
+  const scored = [];
+  list.forEach((it, idx) => {
+    const title = String(it.title || '').toLowerCase();
+    const sub = String(it.sub || '').toLowerCase();
+    const kw = (it.keywords || []).join(' ').toLowerCase();
+    const hay = title + ' ' + sub + ' ' + kw + ' ' + String(it.typeLabel || '').toLowerCase();
+    if(!parts.every(p => hay.includes(p))) return;
+    let score = 0;
+    if(title === query) score += 100;
+    else if(title.startsWith(query)) score += 60;
+    else if(title.includes(query)) score += 40;
+    if(sub.includes(query)) score += 12;
+    if(kw.includes(query)) score += 8;
+    if(parts.every(p => title.includes(p))) score += 20;
+    scored.push({it, score: score + (weights[it.type] || 0), idx});
+  });
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+  return scored.slice(0, 40).map(x => x.it);
+}
+function buildSearchIndex(kbDocs){
+  const items = [];
+  const add = (o) => items.push(o);
+  (state.servers || []).forEach(s => {
+    if(s.id === 'future') return;
+    add({type:'server', typeLabel:'服务器', icon:'server', title:s.name,
+      sub:[s.ip, s.provider, s.region, s.os].filter(Boolean).join(' · '),
+      keywords:[s.id, s.ip, s.provider, s.region, s.os].filter(Boolean),
+      run:() => openServerDetail(s.id)});
+  });
+  (state.projects || []).forEach(p => add({type:'project', typeLabel:'项目', icon:'folder-kanban', title:p.name,
+    sub:[p.desc, p.agent, (p.techStack || []).join(' ')].filter(Boolean).join(' · '),
+    keywords:[p.id, p.server, p.desc, p.agent].concat(p.techStack || []).filter(Boolean),
+    run:() => openProjectDetail(p.id)}));
+  (state.domains || []).forEach(d => add({type:'domain', typeLabel:'域名', icon:'globe', title:d.name,
+    sub:[d.registrar, d.expiry, d.note].filter(Boolean).join(' · '),
+    keywords:[d.id, d.registrar, d.note].concat((d.subdomains || []).map(x => (x.name || '') + ' ' + (x.value || ''))).filter(Boolean),
+    run:() => editDomain(d.id)}));
+  (state.assets || []).forEach(a => add({type:'asset', typeLabel:'资产', icon:'credit-card',
+    title:a.name || a.email || a.phone_number || '未命名资产',
+    sub:[a.provider, a.email, a.phone_number ? ('尾号 ' + String(a.phone_number).slice(-4)) : '', a.note].filter(Boolean).join(' · '),
+    keywords:[a.id, a.category, a.provider, a.email, a.phone_number, a.last_four, a.note].filter(Boolean),
+    run:() => viewAsset(a.id)}));
+  (state.agents || []).forEach(a => add({type:'agent', typeLabel:'Agent', icon:a.icon || 'bot', title:a.name,
+    sub:[a.desc, a.llm_provider, a.llm_model].filter(Boolean).join(' · '),
+    keywords:[a.id, a.desc, a.llm_provider, a.llm_model].filter(Boolean),
+    run:() => navigate('agents')}));
+  (kbDocs || []).forEach(d => add({type:'kb', typeLabel:'知识库', icon:'book-open', title:d.title || '未命名笔记',
+    sub:[d.category, (d.tags || []).map(x => '#' + x).join(' ')].filter(Boolean).join(' · '),
+    keywords:[d.id, d.category, d.excerpt || ''].concat(d.tags || []).filter(Boolean),
+    run:() => { navigate('knowledge'); setTimeout(() => openKbEditor(encodeURIComponent(d.id)), 60); }}));
+  const pages = [['dashboard','首页概览','layout-dashboard'],['servers','服务器管理','server'],
+    ['projects','项目中心','folder-kanban'],['domains','域名管理','globe'],['assets','资产中心','credit-card'],
+    ['agents','Agent 中心','bot'],['knowledge','知识库','book-open'],['schedules','定时同步','clock'],['bench','VPS 跑分','gauge']];
+  pages.forEach(([v, label, ic]) => add({type:'page', typeLabel:'页面', icon:ic, title:label,
+    sub:'跳转到 ' + label, keywords:[v, label], run:() => navigate(v)}));
+  add({type:'action', typeLabel:'操作', icon:'history', title:'事件历史 / 今日是否异常', sub:'近 7 天告警与监控峰值',
+    keywords:['历史','异常','告警','history','alerts'], run:() => openHistoryModal()});
+  add({type:'action', typeLabel:'操作', icon:'plus', title:'新增项目', keywords:['新建','项目','project'], run:() => addProject()});
+  add({type:'action', typeLabel:'操作', icon:'server', title:'新增服务器', keywords:['新建','服务器','server'], run:() => addServer()});
+  add({type:'action', typeLabel:'操作', icon:'settings', title:'设置', keywords:['设置','配置','settings','llm'], run:() => openSettingsModal()});
+  add({type:'action', typeLabel:'操作', icon:'terminal', title:'运行日志', keywords:['日志','log'], run:() => openLogViewer()});
+  return items;
+}
+function closeGlobalSearch(){
+  const el = document.getElementById('dc-search-overlay');
+  if(el) el.remove();
+  _gsState = null;
+}
+function openGlobalSearch(){
+  if(_gsState){
+    const cur = document.getElementById('dc-search-input');
+    if(cur){ cur.focus(); cur.select(); }
+    return;
+  }
+  const el = document.createElement('div');
+  el.id = 'dc-search-overlay';
+  el.className = 'gs-overlay';
+  el.innerHTML = `<div class="gs-box" role="dialog" aria-label="全局搜索">
+    <div class="gs-input-row">${icon('search')}<input id="dc-search-input" class="gs-input" placeholder="搜索服务器 / 项目 / 域名 / 资产 / 知识库 / 页面…" autocomplete="off" spellcheck="false"><span class="gs-kbd">Esc</span></div>
+    <div class="gs-list" id="dc-search-list"></div>
+  </div>`;
+  document.body.appendChild(el);
+  _gsState = {items:buildSearchIndex([]), q:'', active:0, results:[]};
+  const inp = document.getElementById('dc-search-input');
+  inp.addEventListener('input', () => { _gsState.q = inp.value; _gsState.active = 0; renderGlobalSearch(); });
+  inp.addEventListener('keydown', e => {
+    if(e.key === 'ArrowDown'){ e.preventDefault(); e.stopPropagation(); moveGlobalSearch(1); }
+    else if(e.key === 'ArrowUp'){ e.preventDefault(); e.stopPropagation(); moveGlobalSearch(-1); }
+    else if(e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); pickGlobalSearch(); }
+    else if(e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); closeGlobalSearch(); }
+  });
+  el.addEventListener('mousedown', e => { if(e.target === el) closeGlobalSearch(); });
+  document.getElementById('dc-search-list').addEventListener('click', e => {
+    const row = e.target.closest('.gs-item');
+    if(!row) return;
+    runGlobalSearchItem(parseInt(row.dataset.idx, 10));
+  });
+  renderGlobalSearch();
+  inp.focus();
+  // 知识库文档异步拉取后并入索引（不打断当前输入）
+  fetch(API_BASE + '/api/kb/docs').then(r => r.ok ? r.json() : []).then(docs => {
+    if(!_gsState) return;
+    const all = Array.isArray(docs) ? docs : [];
+    _gsState.items = buildSearchIndex(all);
+    renderGlobalSearch();
+  }).catch(() => {});
+}
+function renderGlobalSearch(){
+  if(!_gsState) return;
+  const list = document.getElementById('dc-search-list');
+  if(!list) return;
+  const res = filterSearchItems(_gsState.items, _gsState.q);
+  _gsState.results = res;
+  if(!res.length){ list.innerHTML = '<div class="gs-empty">没有匹配项</div>'; return; }
+  if(_gsState.active >= res.length) _gsState.active = 0;
+  list.innerHTML = res.map((it, i) => `<div class="gs-item ${i === _gsState.active ? 'active' : ''}" data-idx="${i}">
+    <div class="gs-item-icon">${icon(it.icon || 'search')}</div>
+    <div class="gs-item-body"><div class="gs-item-title">${escapeHtml(it.title || '')}</div>${it.sub ? `<div class="gs-item-sub">${escapeHtml(it.sub)}</div>` : ''}</div>
+    <span class="gs-item-type">${escapeHtml(it.typeLabel || '')}</span>
+  </div>`).join('');
+  if(window.lucide) lucide.createIcons();
+  const act = list.querySelector('.gs-item.active');
+  if(act && act.scrollIntoView) act.scrollIntoView({block:'nearest'});
+}
+function moveGlobalSearch(d){
+  if(!_gsState) return;
+  const res = _gsState.results || [];
+  if(!res.length) return;
+  _gsState.active = (_gsState.active + d + res.length) % res.length;
+  document.querySelectorAll('#dc-search-list .gs-item').forEach((el, i) => el.classList.toggle('active', i === _gsState.active));
+  const act = document.querySelector('#dc-search-list .gs-item.active');
+  if(act && act.scrollIntoView) act.scrollIntoView({block:'nearest'});
+}
+function runGlobalSearchItem(i){
+  if(!_gsState) return;
+  const it = (_gsState.results || [])[i];
+  if(!it) return;
+  closeGlobalSearch();
+  try{ it.run(); }catch(e){ showToast('操作失败: ' + e.message, 'alert-circle'); }
+}
+function pickGlobalSearch(){ if(_gsState) runGlobalSearchItem(_gsState.active || 0); }
+
+// ==================== 事件历史 / 按天回看（v1.4.48） ====================
+async function openHistoryModal(){
+  state.modal = {title:'事件历史 · 近 7 天', body:`<div class="sftp-empty">${icon('loader')} 正在加载…</div>`, size:'modal-lg'};
+  render();
+  try{
+    const r = await fetch(API_BASE + '/api/alerts/history?days=7');
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    state.modal = {title:'事件历史 · 近 7 天', body:alertHistoryHTML(data), size:'modal-lg'};
+    render();
+  }catch(e){
+    if(state.modal){
+      state.modal.body = `<div style="color:var(--red);font-size:13px">加载失败：${escapeHtml(e.message)}</div>`;
+      render();
+    }
+  }
+}
+function alertHistoryHTML(data){
+  const days = (data && data.days) || [];
+  if(!days.length) return '<div class="sftp-empty">暂无历史记录</div>';
+  const serverName = (sid) => { const s = (state.servers || []).find(x => x.id === sid); return s ? s.name : sid; };
+  return `<div style="font-size:12px;color:var(--text-tertiary);margin-bottom:10px">按天汇总告警触发 / 恢复事件与各服务器当日峰值 · 保留最近 ${Number(data.keep_days) || 14} 天</div>` + days.map(day => {
+    const isToday = day.date === data.today;
+    const evs = day.events || [];
+    const srvEntries = Object.entries(day.servers || {});
+    const evHTML = evs.map(ev => {
+      const lv = ev.kind === 'recovered' ? 'ok' : (ev.level === 'bad' ? 'bad' : 'warn');
+      const tm = String(ev.ts || '').slice(11, 16);
+      const label = ev.kind === 'recovered' ? '恢复' : '触发';
+      return `<div class="hist-ev"><span class="lev ${lv}"></span><div style="flex:1;min-width:0"><div style="font-weight:600">${escapeHtml(ev.server_name || serverName(ev.server_id))} · ${escapeHtml(ev.title || '')} <span style="font-weight:400;color:var(--text-tertiary)">${label} · ${escapeHtml(tm)}</span></div>${ev.why ? `<div style="color:var(--text-tertiary);font-size:11px;margin-top:2px">${escapeHtml(ev.why)}</div>` : ''}</div></div>`;
+    }).join('');
+    const srvHTML = srvEntries.length ? `<div class="hist-srv-grid">${srvEntries.map(([sid, v]) => {
+      const f = (x) => x != null ? Number(x).toFixed(1) + '%' : '—';
+      return `<div class="hist-srv"><b>${escapeHtml(serverName(sid))}</b>CPU 峰值 ${f(v.cpu_max)} · 内存 ${f(v.mem_max)}<br>磁盘 ${f(v.disk_max)} · 采样 ${Number(v.samples) || 0} 次</div>`;
+    }).join('')}</div>` : '';
+    return `<div class="hist-day"><div class="hist-day-head">${icon('calendar')}<span>${escapeHtml(day.date)}${isToday ? ' <span class="tag tag-accent">今天</span>' : ''}</span><span style="flex:1"></span>${day.bad ? `<span class="tag tag-red">严重 ${day.bad}</span>` : ''}${day.warn ? `<span class="tag tag-amber">提醒 ${day.warn}</span>` : ''}${day.recovered ? `<span class="tag tag-green">恢复 ${day.recovered}</span>` : ''}${!day.triggered && !day.recovered ? '<span style="font-size:11px;color:var(--text-tertiary);font-weight:400">无异常</span>' : ''}</div><div class="hist-day-body">${evHTML || '<div style="font-size:12px;color:var(--text-tertiary)">当天没有告警事件</div>'}${srvHTML}</div></div>`;
+  }).join('');
+}
+
+// ==================== Web SFTP 文件管理（v1.4.48） ====================
+let _sftp = null;
+function fmtBytes(n){
+  n = Number(n) || 0;
+  if(n < 1024) return n + ' B';
+  if(n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  if(n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
+  return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+}
+function fmtSftpTime(ts){
+  if(!ts) return '—';
+  const d = new Date(Number(ts) * 1000);
+  if(isNaN(d.getTime())) return '—';
+  const p = x => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function sftpChild(name){
+  const base = (_sftp && _sftp.path) || '/';
+  return base === '/' ? ('/' + name) : (base.replace(/\/+$/, '') + '/' + name);
+}
+function openSftp(id){
+  const s = getServer(id);
+  if(!s) return;
+  if(!s.sshUser || s.id === 'future'){ showToast('该服务器未配置 SSH，无法使用文件管理', 'alert-circle'); return; }
+  _sftp = {serverId:id, serverName:s.name, path:'', parent:null, roots:[], entries:[], loading:true, error:'', preview:null};
+  state.modal = {title:'文件管理 · ' + s.name, body:sftpHTML(), size:'modal-xl'};
+  render();
+  sftpLoad('');
+}
+function sftpRender(){
+  if(!_sftp || !state.modal) return;
+  state.modal.body = sftpHTML();
+  render();
+}
+function sftpHTML(){
+  if(!_sftp) return '';
+  const st = _sftp;
+  if(st.loading && !st.path) return `<div class="sftp-empty">${icon('loader')} 正在连接 SFTP…</div>`;
+  const rows = st.entries.map(e => `<div class="sftp-row ${e.is_dir ? 'dir' : ''}" onclick="sftpEntryClick(this)" data-name="${escapeHtml(e.name)}" data-dir="${e.is_dir ? 1 : 0}">
+      <span class="fi">${icon(e.is_dir ? 'folder' : 'file')}</span>
+      <span class="nm" title="${escapeHtml(e.name)}">${escapeHtml(e.name)}${e.is_link ? ' <span class="tag">软链</span>' : ''}</span>
+      <span class="sz">${e.is_dir ? '—' : fmtBytes(e.size)}</span>
+      <span class="tm">${fmtSftpTime(e.mtime)}</span>
+      <span class="ops" onclick="event.stopPropagation()">
+        ${e.is_dir ? `<button class="btn btn-sm" onclick="sftpOpenDir(this)" data-name="${escapeHtml(e.name)}" title="打开">${icon('folder-open')}</button>` : `<button class="btn btn-sm" onclick="sftpPreview(this)" data-name="${escapeHtml(e.name)}" title="预览">${icon('eye')}</button><button class="btn btn-sm" onclick="sftpDownload(this)" data-name="${escapeHtml(e.name)}" title="下载">${icon('download')}</button>`}
+        <button class="btn btn-sm" onclick="sftpRename(this)" data-name="${escapeHtml(e.name)}" title="重命名">${icon('pencil')}</button>
+        <button class="btn btn-sm btn-danger" onclick="sftpDelete(this)" data-name="${escapeHtml(e.name)}" data-dir="${e.is_dir ? 1 : 0}" title="删除">${icon('trash-2')}</button>
+      </span>
+    </div>`).join('');
+  const preview = st.preview ? `<div class="sftp-preview"><div class="sftp-preview-head">${icon('file-text')} <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(st.preview.name)}</span>${st.preview.truncated ? '<span class="tag tag-amber">已截断</span>' : ''}<button class="btn btn-sm" onclick="sftpClosePreview()">${icon('x')} 关闭</button></div>${st.preview.binary ? '<div class="sftp-empty">二进制文件，不支持文本预览，请下载查看</div>' : `<pre>${escapeHtml(st.preview.text || '')}</pre>`}</div>` : '';
+  return `<div class="sftp-wrap">
+    <div class="sftp-bar">
+      <button class="btn btn-sm" onclick="sftpUp()" ${st.parent ? '' : 'disabled'} title="上一级">${icon('arrow-up')}</button>
+      <button class="btn btn-sm" onclick="sftpRefresh()" title="刷新">${icon('refresh-cw')}</button>
+      <div class="sftp-path" title="${escapeHtml(st.path || '')}">${escapeHtml(st.path || '')}</div>
+      <button class="btn btn-sm" onclick="sftpMkdir()">${icon('folder-plus')} 新建文件夹</button>
+      <button class="btn btn-sm btn-primary" onclick="document.getElementById('sftp-upload-input').click()">${icon('upload')} 上传</button>
+      <input type="file" id="sftp-upload-input" multiple style="display:none" onchange="sftpUploadFiles(this)">
+    </div>
+    <div class="sftp-roots">${icon('shield')} 允许访问：${(st.roots || []).map(r => `<span class="sftp-root-chip" data-path="${escapeHtml(r)}" onclick="sftpGo(this)" title="跳到该目录">${escapeHtml(r)}</span>`).join('')}</div>
+    ${st.error ? `<div style="color:var(--red);font-size:12px;padding:8px 10px;border:1px solid var(--border);border-radius:8px">${icon('alert-circle')} ${escapeHtml(st.error)}</div>` : ''}
+    <div class="sftp-list">${st.loading ? `<div class="sftp-empty">${icon('loader')} 加载中…</div>` : (rows || `<div class="sftp-empty">${icon('folder-open')} 空目录</div>`)}</div>
+    ${preview}
+    <div style="font-size:11px;color:var(--text-tertiary)">只能在家目录与项目远端目录内操作 · 删除 / 上传会直接改动远端文件，请谨慎确认</div>
+  </div>`;
+}
+async function sftpLoad(path){
+  if(!_sftp) return;
+  _sftp.loading = true; _sftp.error = '';
+  if(path) _sftp.path = path;
+  sftpRender();
+  try{
+    const r = await fetch(API_BASE + `/api/sftp/${encodeURIComponent(_sftp.serverId)}/list?path=` + encodeURIComponent(path || ''));
+    const j = await r.json().catch(() => ({}));
+    if(!r.ok) throw new Error(j.detail || ('HTTP ' + r.status));
+    if(!_sftp) return;
+    _sftp.path = j.path || ''; _sftp.parent = j.parent || null; _sftp.roots = j.roots || [];
+    _sftp.entries = j.entries || []; _sftp.loading = false; _sftp.error = '';
+  }catch(e){
+    if(!_sftp) return;
+    _sftp.loading = false; _sftp.error = e.message || String(e);
+  }
+  sftpRender();
+}
+function sftpRefresh(){ if(_sftp) sftpLoad(_sftp.path || ''); }
+function sftpUp(){ if(_sftp && _sftp.parent) sftpLoad(_sftp.parent); }
+function sftpGo(el){ if(el && _sftp) sftpLoad(el.dataset.path || ''); }
+function sftpEntryClick(el){
+  if(!el || !_sftp) return;
+  if(el.dataset.dir === '1') sftpLoad(sftpChild(el.dataset.name));
+  else sftpPreview(el);
+}
+function sftpOpenDir(el){ if(el && _sftp) sftpLoad(sftpChild(el.dataset.name)); }
+async function sftpPreview(el){
+  if(!el || !_sftp) return;
+  const name = el.dataset.name || '';
+  const p = sftpChild(name);
+  try{
+    const r = await fetch(API_BASE + `/api/sftp/${encodeURIComponent(_sftp.serverId)}/read?path=` + encodeURIComponent(p));
+    const j = await r.json().catch(() => ({}));
+    if(!r.ok) throw new Error(j.detail || ('HTTP ' + r.status));
+    if(!_sftp) return;
+    _sftp.preview = {name, text:j.text || '', binary:!!j.binary, truncated:!!j.truncated, size:j.size};
+    sftpRender();
+  }catch(e){ showToast('预览失败: ' + e.message, 'alert-circle'); }
+}
+function sftpClosePreview(){ if(_sftp){ _sftp.preview = null; sftpRender(); } }
+async function sftpDownload(el){
+  if(!el || !_sftp) return;
+  const name = el.dataset.name || '';
+  const p = sftpChild(name);
+  const sid = _sftp.serverId;
+  showToast('正在下载 ' + name + ' …', 'download');
+  try{
+    const r = await fetch(API_BASE + `/api/sftp/${encodeURIComponent(sid)}/download?path=` + encodeURIComponent(p));
+    if(!r.ok){ const j = await r.json().catch(() => ({})); throw new Error(j.detail || ('HTTP ' + r.status)); }
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    showToast('已开始下载：' + name, 'check-circle');
+  }catch(e){ showToast('下载失败: ' + e.message, 'alert-circle'); }
+}
+async function sftpPost(action, body){
+  const r = await fetch(API_BASE + `/api/sftp/${encodeURIComponent(_sftp.serverId)}/${action}`, {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+  });
+  const j = await r.json().catch(() => ({}));
+  if(!r.ok) throw new Error(j.detail || ('HTTP ' + r.status));
+  return j;
+}
+function _sftpValidName(name){
+  return !!name && name !== '.' && name !== '..' && !name.includes('/') && !name.includes('\\');
+}
+async function sftpMkdir(){
+  if(!_sftp) return;
+  const name = (prompt('新建文件夹名称：') || '').trim();
+  if(!name) return;
+  if(!_sftpValidName(name)){ showToast('名称不合法', 'alert-circle'); return; }
+  try{ await sftpPost('mkdir', {path:sftpChild(name)}); showToast('已创建文件夹', 'check-circle'); sftpLoad(_sftp.path); }
+  catch(e){ showToast('新建失败: ' + e.message, 'alert-circle'); }
+}
+async function sftpRename(el){
+  if(!el || !_sftp) return;
+  const name = el.dataset.name || '';
+  const nn = (prompt('重命名为：', name) || '').trim();
+  if(!nn || nn === name) return;
+  if(!_sftpValidName(nn)){ showToast('名称不合法', 'alert-circle'); return; }
+  try{ await sftpPost('rename', {path:sftpChild(name), new_path:sftpChild(nn)}); showToast('已重命名', 'check-circle'); sftpLoad(_sftp.path); }
+  catch(e){ showToast('重命名失败: ' + e.message, 'alert-circle'); }
+}
+async function sftpDelete(el){
+  if(!el || !_sftp) return;
+  const name = el.dataset.name || '';
+  const isDir = el.dataset.dir === '1';
+  if(!confirm(`确定删除「${name}」？`)) return;
+  if(isDir && !confirm(`「${name}」是目录，将递归删除其中所有文件且不可恢复。继续？`)) return;
+  try{
+    const j = await sftpPost('delete', {path:sftpChild(name), recursive:isDir});
+    showToast(`已删除（${j.deleted || 1} 项）`, 'check-circle');
+    if(_sftp.preview && _sftp.preview.name === name) _sftp.preview = null;
+    sftpLoad(_sftp.path);
+  }catch(e){ showToast('删除失败: ' + e.message, 'alert-circle'); }
+}
+async function sftpUploadFiles(input){
+  if(!_sftp || !input || !input.files || !input.files.length) return;
+  const files = Array.from(input.files);
+  const sid = _sftp.serverId;
+  const dir = _sftp.path;
+  input.value = '';
+  let ok = 0, failMsg = '';
+  for(const f of files){
+    showToast('正在上传 ' + f.name + ' …', 'upload');
+    try{
+      const r = await fetch(API_BASE + `/api/sftp/${encodeURIComponent(sid)}/upload?path=` + encodeURIComponent(dir) + `&name=` + encodeURIComponent(f.name), {method:'POST', body:f});
+      const j = await r.json().catch(() => ({}));
+      if(!r.ok) throw new Error(j.detail || ('HTTP ' + r.status));
+      ok++;
+    }catch(e){ failMsg = f.name + '：' + (e.message || e); break; }
+  }
+  if(_sftp && _sftp.serverId === sid){
+    if(failMsg) showToast('上传失败 ' + failMsg, 'alert-circle');
+    else showToast('已上传 ' + ok + ' 个文件', 'check-circle');
+    sftpLoad(dir);
+  }
+}
+
 // ==================== NAVIGATION ====================
-function navigate(v){if(_monTimer){clearInterval(_monTimer);_monTimer=null;}if(_dashMonTimer){clearInterval(_dashMonTimer);_dashMonTimer=null;}_monLive=false;state.view=v;state.modal=null;document.body.classList.remove('nav-open');saveUIState();render();if(v==='dashboard'&&state.dashMonLive){initDashboardMonitor();}if(v==='schedules'){refreshSchedules();}if(v==='bench'){setTimeout(loadBenchCompare,60);}}
+function navigate(v){if(_monTimer){clearInterval(_monTimer);_monTimer=null;}if(_dashMonTimer){clearInterval(_dashMonTimer);_dashMonTimer=null;}_monLive=false;_sftp=null;state.view=v;state.modal=null;document.body.classList.remove('nav-open');saveUIState();render();if(v==='dashboard'&&state.dashMonLive){initDashboardMonitor();}if(v==='schedules'){refreshSchedules();}if(v==='bench'){setTimeout(loadBenchCompare,60);}}
 
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape')closeModal();
+  if((e.ctrlKey||e.metaKey)&&!e.altKey&&(e.key==='k'||e.key==='K')){e.preventDefault();openGlobalSearch();return}
+  if(e.key==='Escape'){if(_gsState){closeGlobalSearch();return}closeModal();}
   if(e.altKey&&!e.ctrlKey&&!e.metaKey){const m={'1':'dashboard','2':'servers','3':'projects','4':'agents','5':'knowledge'};if(m[e.key]){navigate(m[e.key]);e.preventDefault()}}
 });
 
