@@ -76,9 +76,10 @@ def main():
 
     html = io.open(os.path.join(ROOT, "index.html"), encoding="utf-8").read()
     mv = re.search(r"const APP_VERSION\s*=\s*'([^']+)'", html)
-    check("版本号 1.4.48 一致", pkg.get("version") == "1.4.48"
-          and (mv.group(1) if mv else "") == "1.4.48",
-          f"pkg={pkg.get('version')} html={mv.group(1) if mv else ''}")
+    _ver = pkg.get("version")
+    check("版本号 package.json 与 index.html 一致", bool(_ver)
+          and (mv.group(1) if mv else "") == _ver,
+          f"pkg={_ver} html={mv.group(1) if mv else ''}")
 
     passed = sum(1 for ok, _ in results if ok)
     for ok, name in results:

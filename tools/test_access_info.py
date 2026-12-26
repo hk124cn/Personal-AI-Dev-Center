@@ -111,9 +111,10 @@ def main():
                 "token_gate_changed", "token_gate_clear"]:
         check(f"i18n key {key}", (key + ":{zh:") in html)
 
-    check("APP_VERSION 1.4.48", "const APP_VERSION = '1.4.48';" in html)
     pkg = json.loads(io.open(os.path.join(ROOT, "package.json"), encoding="utf-8").read())
-    check("package 版本 1.4.48", pkg.get("version") == "1.4.48", pkg.get("version"))
+    _ver = str(pkg.get("version") or "")
+    check("APP_VERSION 与 package.json 一致", f"const APP_VERSION = '{_ver}';" in html, _ver)
+    check("package 版本号为三段式", _ver.count(".") == 2 and all(p.isdigit() for p in _ver.split(".")), _ver)
 
     ok_n = sum(1 for o, _ in results if o)
     print("\n".join(f"{'PASS' if o else 'FAIL'}  {m}" for o, m in results))

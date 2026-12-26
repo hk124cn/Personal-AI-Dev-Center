@@ -160,7 +160,8 @@ def main():
 
     # 版本号
     pkg = json.load(io.open(os.path.join(ROOT, "package.json"), encoding="utf-8"))
-    check("版本 1.4.48", pkg.get("version") == "1.4.48", pkg.get("version"))
+    _ver = str(pkg.get("version") or "")
+    check("版本号为三段式", _ver.count(".") == 2 and all(p.isdigit() for p in _ver.split(".")), _ver)
 
     passed = sum(1 for ok, _ in results if ok)
     print("本地内容扫描回归: %d/%d 通过" % (passed, len(results)))

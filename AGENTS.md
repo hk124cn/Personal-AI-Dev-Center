@@ -20,7 +20,7 @@
 定时同步调度 · VPS 跑分/采购评估 · 手机访问（Tailscale） · **AI 接入（外部 AI 自动登记项目）** ·
 配置备份与恢复。
 
-当前版本：**1.4.48**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
+当前版本：**1.4.49**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
 
 ---
 
@@ -585,6 +585,10 @@ AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai
   图标），`BrowserWindow` 带 `icon`；新增 `Tray`（单击切换显示/隐藏、右键菜单显示主窗口/隐藏到托盘/退出、退出时销毁），
   窗口菜单加「最小化到托盘」，`second-instance` 复用 `showMainWindow()`。新测试 `tools/test_icon_tray.py`（19 项）。
   合计 `run_checks.py` 45 项检查（新增 `tools/test_v148_ui.py` 无头 Chrome 烟测）；版本 1.4.48。
+- v1.4.49：**新 Logo（B 紫绿双环）** —— `electron/icon.png`（1024 透明圆角）与 `electron/icon.ico`
+  （16/24/32/48/64/128/256 七档，32bpp，PNG-in-ICO）换成手绘矢量图标：紫绿双色 ∞ 环 + 中心菱形镂空 +
+  立体侧壁/受光/高光 + 深色玻璃圆角底；`BUILD` 托盘/窗口/安装包图标随之更新。自绘源码在
+  `designkit-artifacts/round3/`（已 gitignore，不随仓库提交）。界面左上角 `.logo-mark` 本版未换。
 - 参考数据：15 个项目全量重算一次约 12.7 万 input + 3 万 output token（`$0.15/$0.6`
   档位约 ¥0.27），工具 `tools/estimate_llm_tokens.py`。
 - 未做（用户未要求）：Web SSH 终端、手机访问第二阶段、告警外发通知、GitHub Release 自动发版。
