@@ -51,6 +51,8 @@
   38. 全局搜索      tools/test_global_search.mjs（Ctrl+K 索引 / 过滤排序 / 跳转 / 快捷键）
   39. 图标与托盘    tools/test_icon_tray.py（应用图标 / 窗口 icon / Tray 菜单 / 退出清理）
   40. v1.4.48 界面  tools/test_v148_ui.py（Chrome 无头：顶栏按钮 / 历史弹窗 / Ctrl+K 搜索 / SFTP 弹窗）
+  41. 告警外发通知   tools/test_alert_notify.py（渠道组装含钉钉加签 / 冷却去重 / 接口 / 前端弹窗）
+  42. 告警通知界面   tools/test_alert_notify_ui.py（Chrome 无头：弹窗渲染 / 钉钉 Secret / 增删渠道 / 保存 / 测试）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -321,6 +323,12 @@ def main():
         run_script('test_v148_ui',
                    [PY, os.path.join(TOOLS, 'test_v148_ui.py')],
                    'tools/test_v148_ui.py (新界面无头浏览器烟测)')
+        run_script('test_alert_notify',
+                   [PY, os.path.join(TOOLS, 'test_alert_notify.py')],
+                   'tools/test_alert_notify.py (告警外发通知 / 渠道组装 / 冷却去重 / 接口 / 前端)')
+        run_script('test_alert_notify_ui',
+                   [PY, os.path.join(TOOLS, 'test_alert_notify_ui.py')],
+                   'tools/test_alert_notify_ui.py (Chrome 无头：告警通知弹窗 / 渠道增删 / 保存 / 测试)')
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)

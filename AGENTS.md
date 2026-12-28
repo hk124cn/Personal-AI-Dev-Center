@@ -20,7 +20,7 @@
 定时同步调度 · VPS 跑分/采购评估 · 手机访问（Tailscale） · **AI 接入（外部 AI 自动登记项目）** ·
 配置备份与恢复。
 
-当前版本：**1.4.49**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
+当前版本：**1.4.50**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
 
 ---
 
@@ -99,6 +99,7 @@ python backend/test_cron_manager.py      # cron 后端单测
 | `bench_agents.py` | 跑分前暂停 / 跑完恢复常驻 AI 助手（OpenClaw / Hermes）：检测 / 暂停 / 恢复三段远端脚本 + 解析；服务器上留恢复脚本和保险进程 |
 | `bench_score.py` | 跑分评分引擎（原始值 → 0–100 分 + 评级；五维加权；CPU 粗测刻度） |
 | `common_paths.py` | **路径与版本号的唯一解析入口**（区分开发态 / PyInstaller 打包态） |
+| `alert_notify.py` | 告警外发通知（企微 / 钉钉加签 / 飞书 / Webhook）：配置归一与校验、消息拼接、请求组装、冷却去重、发送与测试 |
 | `test_llm.py` / `test_cron_manager.py` | 诊断与单测脚本（非 pytest） |
 
 ### 前端
@@ -589,8 +590,19 @@ AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai
   （16/24/32/48/64/128/256 七档，32bpp，PNG-in-ICO）换成手绘矢量图标：紫绿双色 ∞ 环 + 中心菱形镂空 +
   立体侧壁/受光/高光 + 深色玻璃圆角底；`BUILD` 托盘/窗口/安装包图标随之更新。自绘源码在
   `designkit-artifacts/round3/`（已 gitignore，不随仓库提交）。界面左上角 `.logo-mark` 本版未换。
+- v1.4.50：**告警外发通知** —— 告警「触发 / 恢复」状态迁移时推送到企业微信 / 钉钉（可选加签 secret）/
+  飞书群机器人或自定义 Webhook。新模块 `backend/alert_notify.py`（`normalize_config` / `validate_config` /
+  `format_message` / `build_request` / `dispatch_events`（可注入 sender）/ `send_test`）；配置存
+  `config.json["alert_notify"]`（enabled / notify_recovered / min_level warn|bad / cooldown_sec 0..86400 /
+  最多 10 个渠道），冷却台账 + 最近 50 条发送记录存 `<配置目录>/alert-notify-state.json`（不记完整 URL）。
+  `_evaluate_alerts` 尾部调 `_dispatch_alert_notifications(trans_events)`（后台 daemon 线程，失败/异常全吞，
+  不影响监控主流程）；仅 `ok_any` 才登记冷却。接口 `GET/POST /api/alerts/notify`、
+  `POST /api/alerts/notify/test`（传 channel 测单个，不传测已保存启用渠道）。前端顶栏新增铃铛按钮 →
+  `openAlertNotifyModal()`（开关/等级/冷却/渠道增删改/单测/测全部/保存/最近发送记录）。新测试
+  `tools/test_alert_notify.py`（92 项）+ `tools/test_alert_notify_ui.py`（14 项，Chrome 无头），`run_checks.py` 47 项。
 - 参考数据：15 个项目全量重算一次约 12.7 万 input + 3 万 output token（`$0.15/$0.6`
   档位约 ¥0.27），工具 `tools/estimate_llm_tokens.py`。
-- 未做（用户未要求）：Web SSH 终端、手机访问第二阶段、告警外发通知、GitHub Release 自动发版。
+- 未做（用户未要求）：Web SSH 终端（现有「SSH」按钮只是调本机 ssh.exe 开终端，不是浏览器内终端）、
+  手机访问第二阶段、GitHub Release 自动发版。
   GitHub push / Release 需用户明确指令（默认只本地 commit）。
 - 待办与历史：见 `.workbuddy/memory/` 下的日记与 `MEMORY.md`。

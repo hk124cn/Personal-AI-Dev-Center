@@ -200,6 +200,7 @@ body{font-family:var(--font);background:var(--bg-deep);color:var(--text);height:
 .link-chip:hover{background:var(--green);color:#fff}
 .link-chip svg{width:11px;height:11px;stroke-width:2}
 .modal.modal-sm{max-width:560px}
+.modal.modal-lg{max-width:840px}
 .asset-detail{display:flex;flex-direction:column;gap:14px}
 .ad-head{display:flex;align-items:center;gap:12px}
 .ad-icon{width:42px;height:42px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
@@ -1059,7 +1060,7 @@ select.form-input{cursor:pointer;appearance:none;background-image:url("data:imag
 <div id="app" class="app"></div>
 
 <script>
-const APP_VERSION = '1.4.49';
+const APP_VERSION = '1.4.50';
 // ==================== THEMES ====================
 const themes = {
   violet: {
@@ -1836,6 +1837,34 @@ const I18N = {
   alert_days_no_update_tpl:{zh:'天未更新',en:'days no update'},
   // LLM test
   llm_test_fail:{zh:'测试失败',en:'Test failed'},
+  // Alert notify (v1.4.50)
+  an_title:{zh:'告警通知',en:'Alert Notifications'},
+  an_enable:{zh:'启用告警外发通知',en:'Enable alert notifications'},
+  an_enable_desc:{zh:'告警触发 / 恢复时推送到企业微信、钉钉、飞书群机器人或自定义 Webhook（后台线程发送，不阻塞监控轮询）。',en:'Push alerts to WeCom / DingTalk / Feishu bots or a custom webhook when alerts trigger or recover.'},
+  an_notify_recovered:{zh:'恢复时也通知',en:'Notify on recovery'},
+  an_min_level:{zh:'最低通知级别',en:'Minimum level'},
+  an_level_warn:{zh:'警告及以上',en:'Warning and above'},
+  an_level_bad:{zh:'仅严重',en:'Critical only'},
+  an_cooldown:{zh:'冷却时间（秒）',en:'Cooldown (s)'},
+  an_channels:{zh:'推送渠道',en:'Channels'},
+  an_add_channel:{zh:'添加渠道',en:'Add channel'},
+  an_ch_name:{zh:'渠道名称',en:'Channel name'},
+  an_ch_url:{zh:'Webhook URL',en:'Webhook URL'},
+  an_ch_secret:{zh:'加签 Secret（可选）',en:'Sign secret (optional)'},
+  an_del:{zh:'删除',en:'Delete'},
+  an_test_one:{zh:'测试',en:'Test'},
+  an_test_all:{zh:'测试已保存渠道',en:'Test saved channels'},
+  an_save:{zh:'保存',en:'Save'},
+  an_saved:{zh:'已保存',en:'Saved'},
+  an_save_fail:{zh:'保存失败',en:'Save failed'},
+  an_test_ok:{zh:'测试消息已发送',en:'Test message sent'},
+  an_test_fail:{zh:'测试失败',en:'Test failed'},
+  an_log:{zh:'最近发送记录',en:'Recent deliveries'},
+  an_log_empty:{zh:'暂无发送记录',en:'No deliveries yet'},
+  an_load_fail:{zh:'加载失败',en:'Load failed'},
+  an_empty:{zh:'还没有渠道，点「添加渠道」配置一个机器人',en:'No channels yet. Click "Add channel".'},
+  an_max_ch:{zh:'最多添加 10 个渠道',en:'Up to 10 channels'},
+  an_types_hint:{zh:'支持企业微信 / 钉钉 / 飞书群机器人（钉钉未加签时请在机器人安全设置里选「关键词」并填「告警」）与自定义 Webhook。',en:'Supports WeCom / DingTalk / Feishu group bots and custom webhooks.'},
 };
 // LLM 分析状态 → 人话。后端 llm_status 是英文枚举，直接显示用户看不懂。
 function llmStatusLabel(s){
@@ -2037,7 +2066,7 @@ function topbarHTML(){
   const connBadge = apiConnected
     ? `<span class="conn-badge conn-ok"><span class="dot dot-green dot-pulse" style="width:6px;height:6px"></span>${t('conn_ok')}</span>`
     : `<span class="conn-badge conn-demo"><span class="dot dot-amber" style="width:6px;height:6px"></span>${t('conn_demo')}</span>`;
-  return`<header class="topbar"><div class="topbar-left"><button class="btn-icon mobile-nav-btn" onclick="toggleMobileNav()" aria-label="menu" title="菜单">${icon('menu')}</button><span class="topbar-title">${title}</span><span class="topbar-sub">${sub}</span></div><div class="topbar-right"><button class="btn-icon" onclick="openGlobalSearch()" title="全局搜索 (Ctrl+K)">${icon('search')}</button><button class="btn-icon" onclick="openHistoryModal()" title="事件历史">${icon('history')}</button>${langToggleHTML()}${connBadge}<button class="btn-icon" onclick="openAboutModal()" title="${t('about_title')}">${icon('info')}</button><button class="btn-icon" onclick="openSettingsModal()" title="${t('llm_settings')}">${icon('settings')}</button><button class="btn-icon" onclick="openLogViewer()" title="${t('log_btn')}">${icon('terminal')}</button><span class="theme-label">${t('theme')}</span><div class="theme-dots">${Object.entries(themes).map(([k,v])=>`<div class="theme-dot ${currentTheme===k?'active':''}" data-theme="${k}" style="background:${v.dot}" title="${t('theme_'+k)}" onclick="applyTheme('${k}');render()"></div>`).join('')}</div></div></header>`}
+  return`<header class="topbar"><div class="topbar-left"><button class="btn-icon mobile-nav-btn" onclick="toggleMobileNav()" aria-label="menu" title="菜单">${icon('menu')}</button><span class="topbar-title">${title}</span><span class="topbar-sub">${sub}</span></div><div class="topbar-right"><button class="btn-icon" onclick="openGlobalSearch()" title="全局搜索 (Ctrl+K)">${icon('search')}</button><button class="btn-icon" onclick="openHistoryModal()" title="事件历史">${icon('history')}</button><button class="btn-icon" onclick="openAlertNotifyModal()" title="${t('an_title')}">${icon('bell')}</button>${langToggleHTML()}${connBadge}<button class="btn-icon" onclick="openAboutModal()" title="${t('about_title')}">${icon('info')}</button><button class="btn-icon" onclick="openSettingsModal()" title="${t('llm_settings')}">${icon('settings')}</button><button class="btn-icon" onclick="openLogViewer()" title="${t('log_btn')}">${icon('terminal')}</button><span class="theme-label">${t('theme')}</span><div class="theme-dots">${Object.entries(themes).map(([k,v])=>`<div class="theme-dot ${currentTheme===k?'active':''}" data-theme="${k}" style="background:${v.dot}" title="${t('theme_'+k)}" onclick="applyTheme('${k}');render()"></div>`).join('')}</div></div></header>`}
 
 // 移动端抽屉导航：汉堡按钮唤出侧栏，点遮罩/切换页面自动收起
 function toggleMobileNav(){ document.body.classList.toggle('nav-open'); }
@@ -5401,6 +5430,148 @@ async function saveRemoteAccess() {
   } catch (e) {
     showToast('❌ ' + t('crud_save_fail') + ': ' + e.message, 'alert-circle');
   }
+}
+
+// ==================== 告警外发通知（v1.4.50） ====================
+// 配置存 config.json["alert_notify"]；发送状态（冷却台账 + 日志）在配置目录 alert-notify-state.json。
+let AN = { draft: null, types: [], log: [] };
+function _anTypes(){
+  return (AN.types && AN.types.length) ? AN.types : [
+    {key:'wecom',label:'企业微信机器人'},{key:'dingtalk',label:'钉钉机器人'},
+    {key:'feishu',label:'飞书机器人'},{key:'webhook',label:'自定义 Webhook'}];
+}
+function _anClone(o){ return JSON.parse(JSON.stringify(o)); }
+async function openAlertNotifyModal(){
+  AN = { draft: null, types: [], log: [] };
+  state.modal = { title: icon('bell') + ' ' + t('an_title'), size: 'modal-lg',
+    body: `<div style="text-align:center;padding:24px;color:var(--text-tertiary)">${t('loading')}</div>` };
+  render();
+  try {
+    const res = await fetch(`${API_BASE}/api/alerts/notify`);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json();
+    AN.types = d.types || [];
+    AN.log = d.log || [];
+    AN.draft = _anClone(d.config || {enabled:false,notify_recovered:true,min_level:'warn',cooldown_sec:300,channels:[]});
+    renderAlertNotifyModal();
+  } catch (e) {
+    state.modal.body = `<div style="padding:16px;color:var(--red)">${t('an_load_fail')}：${escapeHtml(e.message)}</div>`;
+    const mb = document.querySelector('.modal-body'); if (mb) mb.innerHTML = state.modal.body;
+  }
+}
+function _anChanHTML(ch, i){
+  const cid = escapeHtml(String(ch.id || i));
+  const secret = ch.type === 'dingtalk'
+    ? `<input class="form-input" style="font-size:12px;margin-top:6px" name="an_secret_${cid}" placeholder="${t('an_ch_secret')}" value="${escapeHtml(String(ch.secret||''))}" oninput="AN.draft.channels[${i}].secret=this.value">`
+    : '';
+  return `<div style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;margin-bottom:8px;background:var(--bg-card)">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <input type="checkbox" ${ch.enabled?'checked':''} title="${t('an_enable')}" onchange="AN.draft.channels[${i}].enabled=this.checked;renderAlertNotifyModal()" style="width:auto;margin:0;accent-color:var(--accent)">
+      <input class="form-input" style="flex:1;min-width:120px;font-size:12px" name="an_name_${cid}" placeholder="${t('an_ch_name')}" value="${escapeHtml(String(ch.name||''))}" oninput="AN.draft.channels[${i}].name=this.value">
+      <select class="form-input" style="width:150px;font-size:12px" onchange="anSetChanType(${i},this.value)">${_anTypes().map(x=>`<option value="${x.key}"${ch.type===x.key?' selected':''}>${escapeHtml(x.label)}</option>`).join('')}</select>
+      <button class="btn-icon" style="width:28px;height:28px;color:var(--text-tertiary)" onclick="anDelChan(${i})" title="${t('an_del')}">${icon('trash-2')}</button>
+    </div>
+    <input class="form-input" style="font-size:12px;margin-top:6px" name="an_url_${cid}" placeholder="${t('an_ch_url')}" value="${escapeHtml(String(ch.url||''))}" oninput="AN.draft.channels[${i}].url=this.value">
+    ${secret}
+    <div style="display:flex;justify-content:flex-end;margin-top:8px"><button class="btn btn-sm" id="an-test-${i}" onclick="anTestChan(${i})">${icon('send')} ${t('an_test_one')}</button></div>
+  </div>`;
+}
+function renderAlertNotifyModal(){
+  if (!AN.draft || !state.modal) return;
+  const d = AN.draft;
+  const logRows = (AN.log || []).slice().reverse().slice(0, 12).map(x=>
+    `<div style="display:flex;gap:8px;font-size:11px;padding:3px 0;border-bottom:1px dashed var(--border)">
+      <span style="color:var(--text-tertiary);white-space:nowrap">${escapeHtml(String(x.ts||'').replace('T',' ').slice(5,16))}</span>
+      <span class="tag ${x.ok?'tag-green':'tag-red'}" style="font-size:10px">${x.ok?'OK':'FAIL'}</span>
+      <span style="flex:1;color:var(--text-secondary);word-break:break-all">${escapeHtml(String(x.channel||x.channel_id||''))}${x.detail?' · '+escapeHtml(String(x.detail)):''}</span>
+    </div>`).join('');
+  const html = `<div class="fade-in">
+    <div class="form-group">
+      <label class="form-label" style="display:flex;align-items:center;gap:8px"><input type="checkbox" name="an_enabled" ${d.enabled?'checked':''} onchange="AN.draft.enabled=this.checked" style="width:auto;margin:0;accent-color:var(--accent)">${t('an_enable')}</label>
+      <p style="font-size:11px;color:var(--text-tertiary);margin-top:6px">${t('an_enable_desc')}</p>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">${t('an_min_level')}</label><select class="form-input" name="an_min_level" onchange="AN.draft.min_level=this.value"><option value="warn"${d.min_level==='warn'?' selected':''}>${t('an_level_warn')}</option><option value="bad"${d.min_level==='bad'?' selected':''}>${t('an_level_bad')}</option></select></div>
+      <div class="form-group"><label class="form-label">${t('an_cooldown')}</label><input class="form-input" type="number" min="0" max="86400" name="an_cooldown" value="${Number(d.cooldown_sec)||0}" oninput="AN.draft.cooldown_sec=parseInt(this.value||'0',10)||0"></div>
+    </div>
+    <div class="form-group">
+      <label class="form-label" style="display:flex;align-items:center;gap:8px"><input type="checkbox" name="an_recovered" ${d.notify_recovered?'checked':''} onchange="AN.draft.notify_recovered=this.checked" style="width:auto;margin:0;accent-color:var(--accent)">${t('an_notify_recovered')}</label>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:12px 0 8px">
+      <label class="form-label" style="margin:0">${t('an_channels')}</label>
+      <button class="btn btn-sm" onclick="anAddChan()">${icon('plus')} ${t('an_add_channel')}</button>
+    </div>
+    ${(d.channels||[]).length ? (d.channels||[]).map((c,i)=>_anChanHTML(c,i)).join('') : `<p style="font-size:12px;color:var(--text-tertiary);text-align:center;padding:10px">${t('an_empty')}</p>`}
+    <p style="font-size:11px;color:var(--text-tertiary);line-height:1.6;margin-bottom:12px">${t('an_types_hint')}</p>
+    <div class="form-actions">
+      <button class="btn" onclick="anTestSaved()" id="an-test-all">${icon('send')} ${t('an_test_all')}</button>
+      <button class="btn btn-success" onclick="anSave()" id="an-save">${icon('save')} ${t('an_save')}</button>
+    </div>
+    <div style="margin-top:14px;border-top:1px solid var(--border);padding-top:10px">
+      <div style="font-size:12px;font-weight:600;margin-bottom:6px">${t('an_log')}</div>
+      ${logRows || `<div style="font-size:11px;color:var(--text-tertiary)">${t('an_log_empty')}</div>`}
+    </div>
+  </div>`;
+  // 同步写回 state.modal.body：后台刷新触发 render() 时弹窗内容（含已填内容）不丢
+  state.modal.body = html;
+  const mb = document.querySelector('.modal-body'); if (mb) mb.innerHTML = html;
+  if (window.lucide) lucide.createIcons();
+}
+function anAddChan(){
+  if (!AN.draft) return;
+  const arr = AN.draft.channels || (AN.draft.channels = []);
+  if (arr.length >= 10) { showToast('⚠️ ' + t('an_max_ch')); return; }
+  arr.push({ id: 'ch-' + Math.random().toString(36).slice(2, 10), name: '', type: 'webhook', url: '', secret: '', enabled: true });
+  renderAlertNotifyModal();
+}
+function anDelChan(i){
+  if (!AN.draft || !AN.draft.channels) return;
+  AN.draft.channels.splice(i, 1);
+  renderAlertNotifyModal();
+}
+function anSetChanType(i, v){
+  if (!AN.draft || !AN.draft.channels || !AN.draft.channels[i]) return;
+  AN.draft.channels[i].type = v;
+  renderAlertNotifyModal();
+}
+async function anSave(){
+  if (!AN.draft) return;
+  const btn = document.getElementById('an-save'); if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(`${API_BASE}/api/alerts/notify`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ config: AN.draft }) });
+    const d = await res.json().catch(()=>({}));
+    if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
+    if (d.config) AN.draft = _anClone(d.config);
+    renderAlertNotifyModal();
+    showToast('✓ ' + t('an_saved'));
+  } catch (e) {
+    showToast('❌ ' + t('an_save_fail') + ': ' + e.message);
+  } finally { const b = document.getElementById('an-save'); if (b) b.disabled = false; }
+}
+async function anTestChan(i){
+  if (!AN.draft || !AN.draft.channels || !AN.draft.channels[i]) return;
+  const ch = AN.draft.channels[i];
+  const btn = document.getElementById('an-test-' + i); if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(`${API_BASE}/api/alerts/notify/test`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ channel: ch }), signal: AbortSignal.timeout(15000) });
+    const d = await res.json().catch(()=>({}));
+    if (res.ok && d.success) showToast('✓ ' + t('an_test_ok'));
+    else showToast('❌ ' + t('an_test_fail') + (d.detail ? ': ' + d.detail : ''));
+  } catch (e) {
+    showToast('❌ ' + t('an_test_fail') + ': ' + e.message);
+  } finally { const b = document.getElementById('an-test-' + i); if (b) b.disabled = false; }
+}
+async function anTestSaved(){
+  const btn = document.getElementById('an-test-all'); if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(`${API_BASE}/api/alerts/notify/test`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({}), signal: AbortSignal.timeout(20000) });
+    const d = await res.json().catch(()=>({}));
+    if (res.ok && d.success) { showToast('✓ ' + t('an_test_ok')); return; }
+    const bad = (d.results || []).filter(r => !r.ok).map(r => (r.channel || '') + (r.detail ? ': ' + r.detail : '')).join('；');
+    showToast('❌ ' + t('an_test_fail') + (bad ? ': ' + bad : (d.detail ? ': ' + d.detail : '')));
+  } catch (e) {
+    showToast('❌ ' + t('an_test_fail') + ': ' + e.message);
+  } finally { const b = document.getElementById('an-test-all'); if (b) b.disabled = false; }
 }
 
 function openSettingsModal() {

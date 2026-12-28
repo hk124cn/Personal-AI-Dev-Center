@@ -2292,6 +2292,32 @@ def _save_alert_state(state: dict):
         pass  # 告警状态写失败不能影响监控主流程
 
 
+def _alert_notify_state_path():
+    """外发通知的冷却台账 + 最近发送记录（独立小文件，不往 config.json 高频写）。"""
+    return Path(CONFIG_PATH).parent / "alert-notify-state.json"
+
+
+def _dispatch_alert_notifications(events, sync=False):
+    """v1.4.50：告警状态迁移事件 → 外发通知。
+
+    配置未启用 / 没有事件直接跳过；默认后台线程发送（不阻塞监控轮询）。
+    这里的任何异常都要吞掉，绝不能影响 /api/monitor 主流程。
+    """
+    if not events:
+        return None
+    try:
+        cfg = (load_json(CONFIG_PATH) or {}).get("alert_notify") or {}
+        if not cfg.get("enabled"):
+            return None
+        from backend.alert_notify import dispatch_events, dispatch_events_async
+        state_path = _alert_notify_state_path()
+        if sync:
+            return dispatch_events(events, cfg, state_path=state_path)
+        return dispatch_events_async(events, cfg, state_path=state_path)
+    except Exception:
+        return None
+
+
 def _evaluate_alerts(results: dict, config: dict = None) -> dict:
     """把本轮 explain.findings 计入采样窗口，评估持续超阈值告警并持久化。
 
@@ -2312,7 +2338,10 @@ def _evaluate_alerts(results: dict, config: dict = None) -> dict:
     prev = _load_alert_state()
     res = evaluate_alerts(_ALERT_SAMPLES, active=prev["active"], server_names=names)
     # 告警状态变化（新触发 / 恢复）落盘成事件流水，用于按天回看
-    _append_alert_events(_alert_transition_events(prev.get("active"), res, ts))
+    trans_events = _alert_transition_events(prev.get("active"), res, ts)
+    _append_alert_events(trans_events)
+    # v1.4.50：状态迁移时外发通知（后台线程；未配置/未启用时是空操作）
+    _dispatch_alert_notifications(trans_events)
     # 恢复记录累积保留最近 10 条，别在下一轮被空列表覆盖掉
     seen = {(r.get("key"), r.get("resolved_at")) for r in res["recovered"]}
     merged_rec = list(res["recovered"])
@@ -2367,6 +2396,58 @@ def get_alerts():
     st = _load_alert_state()
     from backend.alert import DEFAULT_RULES
     return {"active": list(st["active"].values()), "recovered": st["recovered"], "rules": DEFAULT_RULES}
+
+
+# ==================== 告警外发通知（v1.4.50） ====================
+# 告警触发 / 恢复时推送到 企业微信 / 钉钉 / 飞书 机器人或自定义 Webhook。
+# 实现在 backend/alert_notify.py；配置存 config.json["alert_notify"]；
+# 冷却台账 + 最近发送记录存 <配置目录>/alert-notify-state.json。
+class AlertNotifyModel(BaseModel):
+    config: Optional[dict] = None
+
+
+class AlertNotifyTestModel(BaseModel):
+    channel: Optional[dict] = None
+
+
+@app.get("/api/alerts/notify")
+def get_alert_notify():
+    """读取告警通知配置 + 渠道类型选项 + 最近发送记录"""
+    from backend.alert_notify import CHANNEL_TYPES, load_log, normalize_config
+    cfg = (load_json(CONFIG_PATH) or {}).get("alert_notify") or {}
+    return {
+        "config": normalize_config(cfg),
+        "types": [{"key": k, "label": v} for k, v in CHANNEL_TYPES.items()],
+        "log": load_log(_alert_notify_state_path(), 20),
+    }
+
+
+@app.post("/api/alerts/notify")
+def update_alert_notify(payload: AlertNotifyModel):
+    """保存告警通知配置（校验 URL / 启用时至少有一个渠道）"""
+    from backend.alert_notify import validate_config
+    cfg, errs = validate_config(payload.config or {})
+    if errs:
+        raise HTTPException(status_code=400, detail="；".join(errs))
+    config = load_json(CONFIG_PATH) or {"servers": [], "projects": []}
+    config["alert_notify"] = cfg
+    save_config(config)
+    return {"success": True, "config": cfg}
+
+
+@app.post("/api/alerts/notify/test")
+def test_alert_notify(payload: AlertNotifyTestModel):
+    """发送测试消息：传 channel 测单个渠道；不传则测已保存的全部启用渠道"""
+    from backend.alert_notify import normalize_config, send_test
+    if payload.channel:
+        res = send_test(payload.channel)
+        return dict(res, success=bool(res.get("ok")))
+    cfg = normalize_config((load_json(CONFIG_PATH) or {}).get("alert_notify") or {})
+    chans = [c for c in cfg["channels"] if c.get("enabled")]
+    if not chans:
+        raise HTTPException(status_code=400, detail="没有启用的渠道可测试")
+    results = [dict(send_test(c), channel=c.get("name") or c.get("id")) for c in chans]
+    return {"success": all(r.get("ok") for r in results), "results": results}
 
 
 def _monitor_one(server: dict) -> dict:
