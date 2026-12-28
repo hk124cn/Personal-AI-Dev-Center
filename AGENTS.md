@@ -114,8 +114,8 @@ python backend/test_cron_manager.py      # cron 后端单测
 
 ### 工具 `tools/`
 
-- `run_checks.py` —— **统一回归入口**（改完代码先跑它，见 §8）。当前 32 项。
-- `verify_build.py` —— 打包产物完整校验（真启动后端 exe 探 `/openapi.json`，当前 64 条路由）。
+- `run_checks.py` —— **统一回归入口**（改完代码先跑它，见 §8）。当前 47 项。
+- `verify_build.py` —— 打包产物完整校验（真启动后端 exe 探 `/openapi.json`，当前 77 条路由）。
 - `swap_dist.py` —— **换包一条龙**（守卫 8765+进程名 → 改名 `dist`→`dist_prev_<旧版>`、
   `dist_new`→`dist` → 清旧包 → 自动调 `verify_build.py` 完整模式）。
   ⚠️ 沙箱里它**会"执行两次"**：可见那次常报「找不到 dist_new」，其实前一次已换好 ——
@@ -312,7 +312,7 @@ Chrome 无头参数（`shot_variants.py` 已内置）：
 python tools/run_checks.py
 ```
 
-依次跑（当前 **32 项**）：静态检查（`index.html` 结构/内联 JS 语法、`backend/*.py` 语法、
+依次跑（当前 **47 项**）：静态检查（`index.html` 结构/内联 JS 语法、`backend/*.py` 语法、
 保密自查、版本号一致）→ `test_syncbar.mjs` / `test_syncmerge.mjs` / `test_dash_ssh.mjs` / `test_bench_stream.mjs` →
 LLM 提速/降级 → 跑分（评分 / 分段执行器 / 页面防缓存 / 浏览器端到端 / 趋势）→ 安全 R8/R9 + R6/R7/R10 → 弹窗草稿 → 本地项目 → 手机访问 →
 监控连接池 → AI 接入全套（后端、UI、预检勾选、备份恢复、本地免令牌）。
