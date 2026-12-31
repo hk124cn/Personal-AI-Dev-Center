@@ -25,7 +25,7 @@ const stub = `const t=(k)=>k, icon=(n)=>'<i data-lucide="'+n+'"></i>', benchScor
   explainChipHTML=()=>'';  // v1.4.42 新增：本用例只测 SSH 按钮，摘要不参与
   let state={servers:[], _mon:{}, dashMonMode:'ring'};`;
 const body = stub + '\n' + parts.join('\n') + `
-const srv={id:'gcp',name:'GCP',ip:'35.x.x.x',sshPort:22,sshUser:'qinwei129',sshKey:'/k/id',cpu:2,ram:1,region:'us',status:'online'};
+const srv={id:'gcp',name:'GCP',ip:'35.x.x.x',sshPort:22,sshUser:'deploy',sshKey:'/k/id',cpu:2,ram:1,region:'us',status:'online'};
 const local={id:'local',name:'本地',ip:'',sshPort:22,sshUser:'',sshKey:'',cpu:4,ram:16,region:'',status:'local'};
 state.servers=[srv,local];
 return {

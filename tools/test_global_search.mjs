@@ -21,7 +21,7 @@ const filterSearchItems = new Function(filterCode + '\nreturn filterSearchItems;
 // ---------- 1) filterSearchItems ----------
 const sample = [
   {type:'page', typeLabel:'页面', title:'服务器管理', sub:'跳转到 服务器管理', keywords:['servers']},
-  {type:'server', typeLabel:'服务器', title:'腾讯云_上海', sub:'124.222.231.224 · 腾讯云 · 上海', keywords:['tx','腾讯云','上海','Ubuntu']},
+  {type:'server', typeLabel:'服务器', title:'腾讯云_上海', sub:'124.x.x.x · 腾讯云 · 上海', keywords:['tx','腾讯云','上海','Ubuntu']},
   {type:'project', typeLabel:'项目', title:'AI 客服系统', sub:'基于 LLM 的智能客服 · Claude Code', keywords:['ai-chatbot','Claude Code','React']},
   {type:'asset', typeLabel:'资产', title:'日本手机号', sub:'SIM · 尾号 1234', keywords:['sim','povo']},
   {type:'kb', typeLabel:'知识库', title:'Nginx 反代笔记', sub:'运维笔记 #nginx', keywords:['nginx','运维']},
@@ -66,7 +66,7 @@ const calls = [];
 const mkStub = (name) => (...args) => calls.push([name, ...args]);
 const state = {
   servers: [
-    {id:'tx', name:'腾讯云_上海', ip:'124.222.231.224', provider:'腾讯云', region:'上海', os:'Ubuntu'},
+    {id:'tx', name:'腾讯云_上海', ip:'124.x.x.x', provider:'腾讯云', region:'上海', os:'Ubuntu'},
     {id:'future', name:'计划中机器', ip:'', provider:'', region:'', os:''},
   ],
   projects: [{id:'p1', name:'AI 客服系统', desc:'智能客服', agent:'Claude Code', server:'tx', techStack:['React'], remote_path:'/opt/a'}],
