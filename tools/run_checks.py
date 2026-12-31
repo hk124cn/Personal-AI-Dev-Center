@@ -53,6 +53,7 @@
   40. v1.4.48 界面  tools/test_v148_ui.py（Chrome 无头：顶栏按钮 / 历史弹窗 / Ctrl+K 搜索 / SFTP 弹窗）
   41. 告警外发通知   tools/test_alert_notify.py（渠道组装含钉钉加签 / 冷却去重 / 接口 / 前端弹窗）
   42. 告警通知界面   tools/test_alert_notify_ui.py（Chrome 无头：弹窗渲染 / 钉钉 Secret / 增删渠道 / 保存 / 测试）
+  43. 智能过滤清单   tools/test_sync_ignore.py（新增构建/缓存目录忽略 / 全量 sync_all 不过滤 / find 与本地扫描）
 
 依赖：6/7 需要 fastapi / paramiko 等，优先用 backend/build_venv 的解释器。
 """
@@ -329,6 +330,9 @@ def main():
         run_script('test_alert_notify_ui',
                    [PY, os.path.join(TOOLS, 'test_alert_notify_ui.py')],
                    'tools/test_alert_notify_ui.py (Chrome 无头：告警通知弹窗 / 渠道增删 / 保存 / 测试)')
+        run_script('test_sync_ignore',
+                   [PY, os.path.join(TOOLS, 'test_sync_ignore.py')],
+                   'tools/test_sync_ignore.py (智能过滤清单 / 全量不过滤 / find 命令与本地扫描)')
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     total = len(RESULTS)

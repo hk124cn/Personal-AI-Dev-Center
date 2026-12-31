@@ -1101,6 +1101,12 @@ DL_BATCH_GAP = float(os.environ.get("DEV_CENTER_DL_BATCH_GAP", "0.5"))
 DEFAULT_SYNC_IGNORE = {
     ".git", "__pycache__", "node_modules", ".venv", "venv",
     ".DS_Store", "Thumbs.db", ".idea", ".vscode",
+    # v1.4.51：补齐构建 / 测试 / 工具缓存目录（只影响「智能过滤」；「全部文件」sync_all=True 不经过这里）。
+    # 注意：dist / build / out 名字太通用，源码目录也可能叫这个，仍不列入。
+    ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", ".angular",
+    "target", ".gradle", "coverage", ".nyc_output",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".nox", ".hypothesis", ".eggs",
+    ".cache", "__MACOSX",
 }
 DEFAULT_SYNC_IGNORE_EXT = {
     ".csv", ".log",

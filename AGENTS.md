@@ -20,7 +20,7 @@
 定时同步调度 · VPS 跑分/采购评估 · 手机访问（Tailscale） · **AI 接入（外部 AI 自动登记项目）** ·
 配置备份与恢复。
 
-当前版本：**1.4.50**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
+当前版本：**1.4.51**。完整变更史见 `.workbuddy/memory/` 日记与本文 §11。
 
 ---
 
@@ -114,7 +114,7 @@ python backend/test_cron_manager.py      # cron 后端单测
 
 ### 工具 `tools/`
 
-- `run_checks.py` —— **统一回归入口**（改完代码先跑它，见 §8）。当前 47 项。
+- `run_checks.py` —— **统一回归入口**（改完代码先跑它，见 §8）。当前 48 项。
 - `verify_build.py` —— 打包产物完整校验（真启动后端 exe 探 `/openapi.json`，当前 77 条路由）。
 - `swap_dist.py` —— **换包一条龙**（守卫 8765+进程名 → 改名 `dist`→`dist_prev_<旧版>`、
   `dist_new`→`dist` → 清旧包 → 自动调 `verify_build.py` 完整模式）。
@@ -135,6 +135,8 @@ python backend/test_cron_manager.py      # cron 后端单测
   `test_bench_stream.mjs` 专测进度流断线（读到一半断了不报「连接失败」、后台跑完直接出结果、批量等后台）。
 - `test_page_cache.py` —— 页面 / manifest 带 `Cache-Control: no-cache`、Electron 加载页面带 `pragma: no-cache`、
   跑分历史带齐画结果要的字段（v1.4.39，起因是换包后窗口还在用缓存里的旧页面）。
+- `test_alert_notify.py` / `test_alert_notify_ui.py` —— 告警外发通知（v1.4.50）：渠道组装含钉钉加签 / 冷却去重 / 接口 / 前端弹窗（Chrome 无头）。
+- `test_sync_ignore.py` —— 智能过滤清单回归（v1.4.51）：忽略项 / 假 SFTP / find 带 `-prune` / 全量不过滤。
 - `bench_wsl_e2e.py` —— 跑分远端 shell 的**真 Linux** 验证（本机 WSL 冒充 SSH，假 YABS，不访问外网）。
   改了 `bench.py` 里任何一段远端脚本都手动跑一次；不在 run_checks 里。
 - `bench_agents_wsl_e2e.py` —— 暂停 / 恢复常驻 AI 助手的**真 systemd / Docker** 验证（WSL 里建 `*devctest*` 假服务，
@@ -312,7 +314,7 @@ Chrome 无头参数（`shot_variants.py` 已内置）：
 python tools/run_checks.py
 ```
 
-依次跑（当前 **47 项**）：静态检查（`index.html` 结构/内联 JS 语法、`backend/*.py` 语法、
+依次跑（当前 **48 项**）：静态检查（`index.html` 结构/内联 JS 语法、`backend/*.py` 语法、
 保密自查、版本号一致）→ `test_syncbar.mjs` / `test_syncmerge.mjs` / `test_dash_ssh.mjs` / `test_bench_stream.mjs` →
 LLM 提速/降级 → 跑分（评分 / 分段执行器 / 页面防缓存 / 浏览器端到端 / 趋势）→ 安全 R8/R9 + R6/R7/R10 → 弹窗草稿 → 本地项目 → 手机访问 →
 监控连接池 → AI 接入全套（后端、UI、预检勾选、备份恢复、本地免令牌）。
@@ -600,6 +602,13 @@ AI Bridge 写接口的判断链（`_ai_bridge_guard` → `_ai_token_ok` → `_ai
   `POST /api/alerts/notify/test`（传 channel 测单个，不传测已保存启用渠道）。前端顶栏新增铃铛按钮 →
   `openAlertNotifyModal()`（开关/等级/冷却/渠道增删改/单测/测全部/保存/最近发送记录）。新测试
   `tools/test_alert_notify.py`（92 项）+ `tools/test_alert_notify_ui.py`（14 项，Chrome 无头），`run_checks.py` 47 项。
+- v1.4.51：**补齐智能过滤清单** —— `backend/sync.py` 的 `DEFAULT_SYNC_IGNORE` 新增
+  `.next` / `.nuxt` / `.svelte-kit` / `.turbo` / `.parcel-cache` / `.angular` / `target` / `.gradle` /
+  `coverage` / `.nyc_output` / `.pytest_cache` / `.mypy_cache` / `.ruff_cache` / `.tox` / `.nox` /
+  `.hypothesis` / `.eggs` / `.cache` / `__MACOSX`。**只影响「智能过滤（推荐）」**；「全部文件」走
+  `sync_all=True` 本就不经过任何过滤（`_sftp_stat_tree` / `_remote_stat_tree_fast` / `_local_stat_tree` 均判 `not sync_all`）。
+  `dist` / `build` / `out` 名字太通用（可能误伤真源码目录）**仍不列入**。新测试 `tools/test_sync_ignore.py`（48 项：
+  清单成员 / `_should_ignore` / 假 SFTP / `find` 命令带 `-prune` / 本地扫描 / 全量不过滤），`run_checks.py` 48 项。
 - 参考数据：15 个项目全量重算一次约 12.7 万 input + 3 万 output token（`$0.15/$0.6`
   档位约 ¥0.27），工具 `tools/estimate_llm_tokens.py`。
 - 未做（用户未要求）：Web SSH 终端（现有「SSH」按钮只是调本机 ssh.exe 开终端，不是浏览器内终端）、
